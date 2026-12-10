@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Butterfly Machine · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff6b9d; }
+    .stage {
+      position: relative;
+      height: min(78vh, 760px);
+      min-height: 420px;
+      border-bottom: 1px solid var(--line);
+      background: radial-gradient(ellipse at 50% 30%, #161a26 0%, #07080c 70%);
+      cursor: crosshair;
+    }
+    canvas#sim { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+    .overlay-title {
+      position: absolute; left: 28px; top: 24px; pointer-events: none;
+      max-width: 420px;
+    }
+    .overlay-title h1 { margin: 0; font-size: clamp(28px, 4vw, 44px); letter-spacing: -0.02em; line-height: 1.05; }
+    .overlay-title p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+
+    .hud {
+      position: absolute; right: 20px; top: 20px;
+      width: 290px;
+      background: rgba(20, 24, 33, 0.78);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 13px;
+      cursor: default;
+    }
+    .hud .row { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 0; }
+    .hud .label { color: var(--muted); }
+    .hud .val { font-family: var(--mono); }
+    .hud canvas { width: 100%; height: 70px; display: block; margin: 10px 0 4px; }
+    .hud .phase { font-weight: 600; margin-bottom: 6px; font-size: 14px; }
+    .hud .phase .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+
+    .controls {
+      position: absolute; left: 20px; bottom: 20px; right: 20px;
+      display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center;
+      background: rgba(20, 24, 33, 0.78);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 13px;
+      cursor: default;
+    }
+    .controls label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+    .controls output { font-family: var(--mono); color: var(--text); min-width: 64px; display: inline-block; }
+    .controls input[type=range] { accent-color: var(--accent); width: 130px; }
+    .controls .btns { margin-left: auto; display: flex; gap: 8px; }
+    .controls button {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 8px;
+      padding: 7px 14px; font: inherit; cursor: pointer;
+    }
+    .controls button:hover { border-color: var(--accent); }
+    .controls button.primary { background: var(--accent); color: #1a0a12; border-color: var(--accent); font-weight: 600; }
+
+    .hint {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, 140px);
+      color: var(--muted); font-size: 13px; pointer-events: none;
+      transition: opacity 1s ease;
+    }
+
+    article { max-width: 720px; margin: 0 auto; padding: 56px 24px 24px; font-size: 17px; }
+    article h2 { font-size: 26px; margin: 48px 0 8px; letter-spacing: -0.01em; }
+    article h2:first-child { margin-top: 0; }
+    article p { color: #c9cfdc; }
+    article .pull {
+      font-size: 22px; line-height: 1.4; color: var(--text);
+      border-left: 3px solid var(--accent); padding: 4px 0 4px 18px; margin: 28px 0;
+    }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 24px 0; }
+    .fact { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .fact b { display: block; font-size: 28px; font-family: var(--mono); color: var(--accent); }
+    .fact span { color: var(--muted); font-size: 14px; }
+    code { font-family: var(--mono); font-size: 0.9em; background: var(--panel); padding: 1px 6px; border-radius: 5px; }
+
+    @media (max-width: 760px) {
+      .hud { position: static; width: auto; margin: 0; border-radius: 0; border-left: 0; border-right: 0; }
+      .stage { height: 62vh; }
+      .overlay-title { display: none; }
+      .controls .btns { margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <section class="stage" id="stage">
+    <canvas id="sim"></canvas>
+
+    <div class="overlay-title">
+      <h1>The Butterfly<br>Machine</h1>
+      <p>Hundreds of pendulums, one starting point — almost.</p>
+    </div>
+
+    <div class="hud">
+      <div class="phase" id="phase"><span class="dot"></span>Moving as one</div>
+      <div class="row"><span class="label">Time</span><span class="val" id="t">0.00 s</span></div>
+      <div class="row"><span class="label">Starting gap</span><span class="val" id="gap0">—</span></div>
+      <div class="row"><span class="label">Spread now</span><span class="val" id="spread">—</span></div>
+      <div class="row"><span class="label">Grown by</span><span class="val" id="growth">—</span></div>
+      <canvas id="chart"></canvas>
+      <div class="row"><span class="label" style="font-size:11px">log₁₀ spread over time — a straight climb means exponential growth</span></div>
+    </div>
+
+    <div class="hint" id="hint">click anywhere to drop them from a new angle</div>
+
+    <div class="controls">
+      <label>Pendulums <input type="range" id="count" min="2" max="1000" value="500"><output id="countOut">500</output></label>
+      <label>Starting gap <input type="range" id="eps" min="-15" max="-2" step="1" value="-9"><output id="epsOut">10⁻⁹ rad</output></label>
+      <label>Speed <input type="range" id="speed" min="0.1" max="3" step="0.1" value="1"><output id="speedOut">1.0×</output></label>
+      <div class="btns">
+        <button id="pause">Pause</button>
+        <button class="primary" id="restart">Restart</button>
+      </div>
+    </div>
+  </section>
+
+  <article>
+    <h2>What you're looking at</h2>
+    <p>
+      Every coloured line is a <em>double pendulum</em>: one rod swinging from a pivot, with a second rod
+      hinged to its end. They are all released at the same moment, from the same height, in the same
+      gravity. The only difference between them is the angle they start at — each one is nudged by a
+      fraction of a billionth of a radian from its neighbour. That's far thinner than an atom would look
+      from across a room.
+    </p>
+    <p>
+      For a few seconds they move as a single white pendulum. Then a faint shimmer of colour appears at
+      the tip. Then, all at once, the bundle tears apart into a rainbow, and after that no two of them ever
+      agree again.
+    </p>
+
+    <p class="pull">Nothing here is random. Every pendulum follows the exact same equations. The chaos is already
+      inside the rules.</p>
+
+    <h2>Why it happens</h2>
+    <p>
+      A single pendulum is tame: start it slightly differently and it ends slightly differently, forever.
+      Add a second joint and the system becomes <em>chaotic</em> — small differences don't stay small,
+      they <strong>multiply</strong>. Every fraction of a second, the gap between two neighbouring
+      pendulums grows by a roughly fixed factor. Doubling, then doubling again, an error of
+      10⁻⁹ only needs about thirty doublings to become the size of the whole swing.
+    </p>
+    <p>
+      That's what the little chart in the corner shows. It plots the spread of the tips on a
+      logarithmic scale. In the "moving as one" phase you'll see a fairly straight line climbing upward —
+      that's exponential growth, the signature of chaos. Its steepness is called the
+      <em>Lyapunov exponent</em>. When the line flattens out at the top, the spread can't grow any
+      more: the pendulums are as far apart as pendulums can be.
+    </p>
+
+    <h2>Try this</h2>
+    <div class="facts">
+      <div class="fact"><b>10⁻¹⁵</b><span>Set the gap to the smallest value. Chaos arrives later — but only a few seconds later.</span></div>
+      <div class="fact"><b>Low drop</b><span>Click just below the pivot. Small swings are nearly regular, and the bundle may stay together for a long time.</span></div>
+      <div class="fact"><b>High drop</b><span>Click above the pivot. Big energetic flips break the bundle apart almost immediately.</span></div>
+    </div>
+
+    <h2>The butterfly</h2>
+    <p>
+      In 1961 the meteorologist Edward Lorenz restarted a weather simulation from a printout, typing in
+      <code>0.506</code> instead of the stored <code>0.506127</code>. The forecast it produced drifted
+      from the original, then bore no resemblance to it at all. He later asked whether the flap of a
+      butterfly's wings in Brazil could set off a tornado in Texas, and the name stuck.
+    </p>
+    <p>
+      This is why weather forecasts go fuzzy after about ten days no matter how big the computer gets.
+      The rules are known; it's the starting point that can never be measured precisely enough.
+      Each pendulum above is a forecast, and the rainbow is how far they disagree.
+    </p>
+  </article>
+
+  <footer class="site-foot">
+    Simulated with a 4th-order Runge–Kutta integrator at 2 ms steps, equal masses and rod lengths, no friction.
+    Because floating-point arithmetic has its own tiny rounding errors, even the simulation itself is a butterfly.
+  </footer>
+
+<script>
+(() => {
+  const G = 9.81;
+  const DT = 0.002;           // physics step (s)
+  const L = 1;                // rod length (m), both rods, both masses = 1
+
+  const stage = document.getElementById("stage");
+  const cv = document.getElementById("sim");
+  const ctx = cv.getContext("2d");
+  const chart = document.getElementById("chart");
+  const cctx = chart.getContext("2d");
+
+  const $ = (id) => document.getElementById(id);
+  const ui = {
+    count: $("count"), eps: $("eps"), speed: $("speed"),
+    countOut: $("countOut"), epsOut: $("epsOut"), speedOut: $("speedOut"),
+    pause: $("pause"), restart: $("restart"),
+    t: $("t"), gap0: $("gap0"), spread: $("spread"), growth: $("growth"), phase: $("phase"), hint: $("hint"),
+  };
+
+  const sup = (n) => String(n).replace(/-/g, "⁻").replace(/\d/g, (d) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
+
+  // State: for each pendulum [θ1, θ2, ω1, ω2]
+  let N = 0, S = null, startA1 = Math.PI * 0.62, startA2 = Math.PI * 0.62;
+  let t = 0, paused = false, history = [], initialSpread = 1e-9, phase = 0;
+  let W = 0, H = 0, dpr = 1, pivotX = 0, pivotY = 0, scale = 100;
+
+  function deriv(a1, a2, w1, w2, out) {
+    const d = a1 - a2;
+    const sd = Math.sin(d), cd = Math.cos(d);
+    const den = 3 - Math.cos(2 * d); // 2m1+m2 - m2 cos(2d), with m = 1
+    out[0] = w1;
+    out[1] = w2;
+    out[2] = (-G * 3 * Math.sin(a1) - G * Math.sin(a1 - 2 * a2) - 2 * sd * (w2 * w2 * L + w1 * w1 * L * cd)) / (L * den);
+    out[3] = (2 * sd * (w1 * w1 * L * 2 + G * 2 * Math.cos(a1) + w2 * w2 * L * cd)) / (L * den);
+  }
+
+  const k1 = new Float64Array(4), k2 = new Float64Array(4), k3 = new Float64Array(4), k4 = new Float64Array(4);
+  function stepAll(h) {
+    for (let i = 0; i < N; i++) {
+      const o = i * 4;
+      const a1 = S[o], a2 = S[o + 1], w1 = S[o + 2], w2 = S[o + 3];
+      deriv(a1, a2, w1, w2, k1);
+      deriv(a1 + h / 2 * k1[0], a2 + h / 2 * k1[1], w1 + h / 2 * k1[2], w2 + h / 2 * k1[3], k2);
+      deriv(a1 + h / 2 * k2[0], a2 + h / 2 * k2[1], w1 + h / 2 * k2[2], w2 + h / 2 * k2[3], k3);
+      deriv(a1 + h * k3[0], a2 + h * k3[1], w1 + h * k3[2], w2 + h * k3[3], k4);
+      S[o]     = a1 + h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+      S[o + 1] = a2 + h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+      S[o + 2] = w1 + h / 6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+      S[o + 3] = w2 + h / 6 * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
+    }
+  }
+
+  // Spread = RMS distance of the tips from their centroid (in metres).
+  function tipSpread() {
+    let mx = 0, my = 0;
+    const xs = new Float64Array(N), ys = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const o = i * 4;
+      const x = L * Math.sin(S[o]) + L * Math.sin(S[o + 1]);
+      const y = L * Math.cos(S[o]) + L * Math.cos(S[o + 1]);
+      xs[i] = x; ys[i] = y; mx += x; my += y;
+    }
+    mx /= N; my /= N;
+    let s = 0;
+    for (let i = 0; i < N; i++) s += (xs[i] - mx) ** 2 + (ys[i] - my) ** 2;
+    return Math.sqrt(s / N);
+  }
+
+  function reset() {
+    N = +ui.count.value;
+    const eps = Math.pow(10, +ui.eps.value);
+    S = new Float64Array(N * 4);
+    for (let i = 0; i < N; i++) {
+      const off = (i - (N - 1) / 2) * eps;
+      S[i * 4] = startA1 + off;
+      S[i * 4 + 1] = startA2 + off;
+    }
+    t = 0; history = []; phase = 0;
+    initialSpread = Math.max(tipSpread(), 1e-300);
+    ui.gap0.textContent = `10${sup(ui.eps.value)} rad`;
+    ctx.fillStyle = "#07080c";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const r = stage.getBoundingClientRect();
+    W = cv.width = Math.round(r.width * dpr);
+    H = cv.height = Math.round(r.height * dpr);
+    pivotX = W / 2;
+    pivotY = H * 0.42;
+    scale = Math.min(W, H) * 0.24;
+    const cr = chart.getBoundingClientRect();
+    chart.width = Math.round(cr.width * dpr);
+    chart.height = Math.round(cr.height * dpr);
+    ctx.fillStyle = "#07080c";
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function draw() {
+    // motion-blur fade
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "rgba(7, 8, 12, 0.28)";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const alpha = Math.min(0.9, Math.max(0.05, 6 / N));
+    ctx.lineWidth = 2 * dpr;
+    for (let i = 0; i < N; i++) {
+      const o = i * 4;
+      const x1 = pivotX + scale * Math.sin(S[o]);
+      const y1 = pivotY + scale * Math.cos(S[o]);
+      const x2 = x1 + scale * Math.sin(S[o + 1]);
+      const y2 = y1 + scale * Math.cos(S[o + 1]);
+      const hue = (i / N) * 330;
+      ctx.strokeStyle = `hsla(${hue}, 95%, 62%, ${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(pivotX, pivotY);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#e8ebf2";
+    ctx.beginPath();
+    ctx.arc(pivotX, pivotY, 4 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawChart() {
+    const w = chart.width, h = chart.height;
+    cctx.clearRect(0, 0, w, h);
+    const lo = Math.floor(Math.log10(initialSpread)) - 1, hi = 1;
+    cctx.strokeStyle = "rgba(138,147,168,0.18)";
+    cctx.lineWidth = 1;
+    for (let e = lo; e <= hi; e += 3) {
+      const y = h - ((e - lo) / (hi - lo)) * h;
+      cctx.beginPath(); cctx.moveTo(0, y); cctx.lineTo(w, y); cctx.stroke();
+    }
+    if (history.length < 2) return;
+    const tMax = Math.max(15, history[history.length - 1][0]);
+    cctx.strokeStyle = "#ff6b9d";
+    cctx.lineWidth = 2 * dpr;
+    cctx.beginPath();
+    history.forEach(([ht, s], i) => {
+      const x = (ht / tMax) * w;
+      const y = h - ((Math.log10(Math.max(s, 1e-300)) - lo) / (hi - lo)) * h;
+      i ? cctx.lineTo(x, y) : cctx.moveTo(x, y);
+    });
+    cctx.stroke();
+  }
+
+  const PHASES = [
+    ["Moving as one", "#e8ebf2"],
+    ["Hairline cracks", "#ffd166"],
+    ["Tearing apart", "#ff9b5c"],
+    ["Full chaos", "#ff6b9d"],
+  ];
+  function updateHud(spread) {
+    ui.t.textContent = t.toFixed(2) + " s";
+    ui.spread.textContent = spread < 1e-3 ? spread.toExponential(1) + " m" : (spread * 100).toFixed(1) + " cm";
+    const g = Math.log10(spread / initialSpread);
+    ui.growth.textContent = g > 0.05 ? `×10${sup(Math.round(g))}` : "—";
+    let p = spread < 1e-3 ? 0 : spread < 0.02 ? 1 : spread < 0.4 ? 2 : 3;
+    p = Math.max(p, phase); // phases only advance
+    if (p !== phase || !ui.phase.dataset.init) {
+      phase = p;
+      ui.phase.dataset.init = 1;
+      ui.phase.innerHTML = `<span class="dot" style="background:${PHASES[p][1]}"></span>${PHASES[p][0]}`;
+    }
+  }
+
+  let last = performance.now(), acc = 0, sampleAcc = 0, hudAcc = 0;
+  function frame(now) {
+    const real = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!paused) {
+      acc += real * +ui.speed.value;
+      // cap work per frame so huge N doesn't spiral
+      let steps = 0;
+      while (acc >= DT && steps < 40) { stepAll(DT); acc -= DT; t += DT; steps++; }
+      if (steps >= 40) acc = 0;
+      sampleAcc += real;
+      hudAcc += real;
+      if (sampleAcc > 0.05) {
+        sampleAcc = 0;
+        const s = tipSpread();
+        history.push([t, s]);
+        if (hudAcc > 0.1) { hudAcc = 0; updateHud(s); drawChart(); }
+      }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---- controls ----
+  ui.count.addEventListener("input", () => { ui.countOut.textContent = ui.count.value; });
+  ui.count.addEventListener("change", reset);
+  ui.eps.addEventListener("input", () => { ui.epsOut.textContent = `10${sup(ui.eps.value)} rad`; });
+  ui.eps.addEventListener("change", reset);
+  ui.speed.addEventListener("input", () => { ui.speedOut.textContent = (+ui.speed.value).toFixed(1) + "×"; });
+  ui.restart.addEventListener("click", reset);
+  ui.pause.addEventListener("click", () => {
+    paused = !paused;
+    ui.pause.textContent = paused ? "Play" : "Pause";
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.code === "Space") { e.preventDefault(); ui.pause.click(); }
+    if (e.key === "r") reset();
+  });
+
+  cv.addEventListener("click", (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * dpr - pivotX;
+    const y = (e.clientY - r.top) * dpr - pivotY;
+    const a = Math.atan2(x, y); // angle from straight down
+    startA1 = a;
+    startA2 = a;
+    ui.hint.style.opacity = 0;
+    reset();
+  });
+
+  window.addEventListener("resize", resize);
+  resize();
+  reset();
+  // ?skip=18 fast-forwards the simulation (handy for jumping straight to the chaos)
+  const skip = Math.min(120, +new URLSearchParams(location.search).get("skip") || 0);
+  for (let s = 0; s < skip / DT; s++) {
+    stepAll(DT); t += DT;
+    if (s % 25 === 0) history.push([t, tipSpread()]);
+  }
+  updateHud(tipSpread());
+  drawChart();
+  setTimeout(() => (ui.hint.style.opacity = 0), 9000);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

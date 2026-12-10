@@ -1,0 +1,50 @@
+# Deploys the site to GitHub Pages whenever a release is published.
+#   gh release create v1.2.0 --generate-notes
+# Can also be run by hand from the Actions tab (deploys as "manual").
+name: Deploy release to Pages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site
+        env:
+          VERSION: ${{ github.event.release.tag_name || 'manual' }}
+          RELEASE_URL: ${{ github.event.release.html_url || '' }}
+        run: |
+          mkdir -p _site
+          cp -r index.html assets pages _site/
+          cat > _site/assets/version.js <<EOF
+          window.SITE_VERSION = {
+            tag: "${VERSION}",
+            date: "$(date -u +%Y-%m-%d)",
+            url: "${RELEASE_URL}"
+          };
+          EOF
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

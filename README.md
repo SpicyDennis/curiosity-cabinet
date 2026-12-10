@@ -1,0 +1,53 @@
+# Curiosity Cabinet
+
+A tiny static website that collects cool and interesting pages, one idea per page.
+No build step and no server needed — open `index.html` in a browser.
+
+## Layout
+
+```
+index.html          home page; builds its gallery from the registry
+assets/pages.js     the page registry (the only list you edit)
+assets/site.js      shared top bar + gallery, search and tag filters
+assets/site.css     shared look
+assets/version.js   release stamp ("dev" locally; rewritten on deploy)
+.github/workflows/release.yml  deploys to GitHub Pages when a release is published
+pages/_template.html  starting point for a new page
+pages/<slug>.html   one file per exhibit
+```
+
+## Adding a page
+
+1. Copy `pages/_template.html` to `pages/<slug>.html` and build something.
+2. Add an entry to `window.PAGES` in `assets/pages.js`:
+
+```js
+{
+  slug: "<slug>",            // file name without .html
+  title: "Page title",
+  blurb: "One or two sentences for the card.",
+  tags: ["math", "interactive"],
+  added: "2026-12-10",
+  accent: "#7cc4ff",         // card highlight colour
+},
+```
+
+The home page card, tag filter, search, "Surprise me" link and "Next" links all pick it up automatically.
+
+## Releasing
+
+The live site is https://spicydennis.github.io/curiosity-cabinet/ and it only changes when you publish a release.
+Pushing to `main` does not deploy anything. Publishing a release runs
+`.github/workflows/release.yml`, which stamps the release tag into `assets/version.js` (shown as a badge
+in the top bar) and deploys to GitHub Pages.
+
+```sh
+git push
+gh release create v1.1.0 --generate-notes
+```
+
+You can also publish one from the repo's **Releases** page, or re-run the deploy from the **Actions** tab.
+
+## Exhibits
+
+- **The Butterfly Machine** (`pages/butterfly.html`) — hundreds of double pendulums started a billionth of a radian apart, showing chaos and exponential divergence live.
