@@ -15,7 +15,8 @@
     .title { position: absolute; left: 26px; bottom: 24px; pointer-events: none; }
     .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
     .title .eq { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.7; }
-    .title .eq b { color: var(--accent); font-weight: 400; }
+    .title .eq b { color: var(--accent); font-weight: 400; pointer-events: auto; cursor: ew-resize; border-bottom: 1px dashed currentColor; touch-action: none; user-select: none; }
+    .title .eq b:hover { color: var(--text); }
     .tools {
       position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
     }
@@ -46,7 +47,7 @@
       </div>
       <div class="group" id="palettes"></div>
     </div>
-    <div class="hint">Drag to bend a and b.<br>One point, millions of hops.</div>
+    <div class="hint">Drag the picture to bend a and b, Shift+drag for c and d.<br>Or drag any number sideways.</div>
   </section>
 
 <script>
@@ -160,15 +161,33 @@
     });
   });
 
+  // Drag the picture: left/right and up/down bend a and b, or c and d with Shift held.
   let start = null;
-  cv.addEventListener("pointerdown", (e) => { dragging = true; start = { x: e.clientX, y: e.clientY, a: p[0], b: p[1] }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointerdown", (e) => {
+    const i = e.shiftKey ? 2 : 0;
+    dragging = true; start = { x: e.clientX, y: e.clientY, i, u: p[i], v: p[i + 1] };
+    cv.setPointerCapture(e.pointerId);
+  });
   cv.addEventListener("pointermove", (e) => {
     if (!dragging) return;
-    p[0] = +(start.a + (e.clientX - start.x) * 0.004).toFixed(3);
-    p[1] = +(start.b + (e.clientY - start.y) * 0.004).toFixed(3);
+    p[start.i] = +(start.u + (e.clientX - start.x) * 0.004).toFixed(3);
+    p[start.i + 1] = +(start.v + (e.clientY - start.y) * 0.004).toFixed(3);
     restart();
   });
   cv.addEventListener("pointerup", () => (dragging = false));
+
+  // Drag any number in the equation left or right to change just that one.
+  ["pa", "pb", "pc", "pd"].forEach((id, i) => {
+    const el = $(id);
+    let s = null;
+    el.addEventListener("pointerdown", (e) => { s = { x: e.clientX, v: p[i] }; dragging = true; el.setPointerCapture(e.pointerId); e.preventDefault(); });
+    el.addEventListener("pointermove", (e) => {
+      if (!s) return;
+      p[i] = +Math.max(-3.5, Math.min(3.5, s.v + (e.clientX - s.x) * 0.003)).toFixed(3);
+      restart();
+    });
+    el.addEventListener("pointerup", () => { s = null; dragging = false; });
+  });
 
   buildLut();
   window.addEventListener("resize", resize);
