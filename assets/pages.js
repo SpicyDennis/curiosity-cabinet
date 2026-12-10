@@ -162,7 +162,7 @@ window.PAGES = [
     slug: "powder",
     wing: "arcade",
     title: "Powder Box",
-    blurb: "Sand, water, fire, oil, lava and seeds. Pour them in and watch what they do to each other.",
+    blurb: "Thirty materials, from sand and lava to acid, gunpowder, ice and cloners. Pour them in, set up spouts, zoom out to a bigger box, and watch what they do to each other.",
     tags: ["game", "physics", "crazy"],
     added: "2026-12-10",
     accent: "#ffb347",

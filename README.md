@@ -100,7 +100,7 @@ the simulation's own constants: feed and kill rates, the three flocking rules, g
 - **Night Drive** (`pages/nightdrive.html`) — synthwave road with a striped sun and neon mountains; steer with arrows or mouse; a generated synth band plays along.
 - **A Map of Worlds** (`pages/julia.html`) — the Mandelbrot set beside the Julia set for whatever point you hover; zoom, pin, or walk the edge.
 - **Murmuration** (`pages/murmuration.html`) — thousands of 3D boids at dusk; the cursor (or an automatic falcon) scatters them.
-- **Powder Box** (`pages/powder.html`) — falling-sand sandbox: sand, water, wall, wood, fire, plant, oil, lava, seeds.
+- **Powder Box** (`pages/powder.html`) — falling-sand sandbox with 30 materials (sand, salt, snow, gunpowder, water, acid, honey, nitro, concrete, lava, gas, ice, metal, glass, fuse, cloner, void and more); spouts that stream material forever; zoom, pan and box sizes up to 4× the screen.
 - **Ride a Sunbeam** (`pages/lightspeed.html`) — travel outward from the Sun at light speed in real time (or faster), past every planet to Proxima Centauri.
 - **Wind Ink** (`pages/flowfield.html`) — particles tracing a Perlin-noise wind; stir a whirlpool with the cursor, save as PNG.
 - **Terms and Conditions** (`pages/gravity.html`) — a dull legal page whose words fall, pile up and can be thrown once you flip the gravity switch.

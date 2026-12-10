@@ -11,173 +11,336 @@
   <style>
     body { --accent: #ffb347; background: #08080b; }
     .wrap { display: flex; flex-direction: column; height: calc(100vh - 49px); min-height: 520px; }
-    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #0d0f15; }
+    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: #0d0f15; }
     .bar h1 { font-size: 18px; margin: 0 14px 0 0; font-weight: 600; }
-    .mat { display: flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-    .mat i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+    .palette { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: #0b0d12; }
+    .palette .grp { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 2px 0 10px; }
+    .palette .grp:first-child { margin-left: 0; }
+    .mat { display: flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+    .mat i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
     .mat.on { border-color: var(--text); background: var(--panel-2); }
     .mat kbd { font-family: var(--mono); font-size: 10px; color: var(--muted); }
     .bar .spacer { flex: 1; }
     .bar label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
     .bar input[type=range] { width: 90px; accent-color: var(--accent); }
-    .bar button.plain { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
-    .bar button.plain:hover { color: var(--text); border-color: var(--muted); }
-    .box { position: relative; flex: 1; }
-    canvas#world { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: none; touch-action: none; }
-    .count { position: absolute; right: 12px; bottom: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); pointer-events: none; }
+    .bar button.plain, .seg button { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+    .bar button.plain:hover, .seg button:hover { color: var(--text); border-color: var(--muted); }
+    .seg { display: inline-flex; }
+    .seg button { border-radius: 0; }
+    .seg button:first-child { border-radius: 8px 0 0 8px; }
+    .seg button:last-child { border-radius: 0 8px 8px 0; border-left: none; }
+    .seg button.on { color: var(--text); background: var(--panel-2); border-color: var(--muted); }
+    #zoomLbl { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 44px; text-align: center; }
+    .box { position: relative; flex: 1; overflow: hidden; }
+    canvas#world { position: absolute; inset: 0; width: 100%; height: 100%; cursor: none; touch-action: none; }
+    .count, .hint { position: absolute; bottom: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); pointer-events: none; }
+    .count { right: 12px; }
+    .hint { left: 12px; opacity: .7; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="bar">
       <h1>Powder Box</h1>
-      <span id="mats" style="display:contents"></span>
-      <span class="spacer"></span>
+      <span class="seg"><button id="toolPour" class="on" title="Paint material while holding the mouse">Pour</button><button id="toolSpout" title="Click to place a spout that streams material forever; click a spout to remove it (X)">Spout</button></span>
       <label>Brush <input id="size" type="range" min="1" max="14" value="4"></label>
+      <span class="spacer"></span>
+      <button class="plain" id="zoomOut" title="Zoom out (-)">−</button>
+      <span id="zoomLbl">100%</span>
+      <button class="plain" id="zoomIn" title="Zoom in (+)">+</button>
+      <button class="plain" id="fit" title="Fit whole box (F)">Fit</button>
       <button class="plain" id="scene">Scene</button>
       <button class="plain" id="clear">Clear</button>
     </div>
-    <div class="box"><canvas id="world"></canvas><div class="count" id="count"></div></div>
+    <div class="palette" id="mats"></div>
+    <div class="box"><canvas id="world"></canvas><div class="hint">wheel zoom · right-drag or space-drag to pan · X spouts</div><div class="count" id="count"></div></div>
   </div>
 
 <script>
 (() => {
   const cv = document.getElementById("world"), ctx = cv.getContext("2d");
+  const off = document.createElement("canvas"), offCtx = off.getContext("2d");
   const $ = (id) => document.getElementById(id);
-  // id, name, key, base colour, shade jitter
-  const E = 0, SAND = 1, WATER = 2, WALL = 3, WOOD = 4, FIRE = 5, PLANT = 6, OIL = 7, LAVA = 8, SMOKE = 9, STEAM = 10, ROCK = 11, SEED = 12;
+  const R = Math.random;
+
+  const E = 0, SAND = 1, WATER = 2, WALL = 3, WOOD = 4, FIRE = 5, PLANT = 6, OIL = 7, LAVA = 8, SMOKE = 9, STEAM = 10, ROCK = 11, SEED = 12,
+    SALT = 13, BRINE = 14, ICE = 15, SNOW = 16, ACID = 17, POWDER = 18, GAS = 19, GLASS = 20, METAL = 21, COAL = 22, HONEY = 23,
+    FUSE = 24, CONCRETE = 25, STONE = 26, CLONER = 27, VOID = 28, NITRO = 29;
+  // id, name, key, base colour, shade jitter, group
   const MATS = [
-    [SAND, "Sand", "1", [222, 186, 110], 22], [WATER, "Water", "2", [50, 120, 230], 10], [WALL, "Wall", "3", [120, 122, 132], 8],
-    [WOOD, "Wood", "4", [122, 74, 40], 14], [FIRE, "Fire", "5", [255, 110, 30], 30], [PLANT, "Plant", "6", [60, 180, 70], 20],
-    [OIL, "Oil", "7", [70, 50, 40], 8], [LAVA, "Lava", "8", [255, 80, 20], 30], [SEED, "Seed", "9", [200, 230, 120], 10],
-    [E, "Eraser", "0", [0, 0, 0], 0],
+    [SAND, "Sand", "1", [222, 186, 110], 22, "Powders"], [SALT, "Salt", "q", [236, 236, 240], 10, "Powders"], [SNOW, "Snow", "w", [235, 245, 255], 8, "Powders"],
+    [POWDER, "Gunpowder", "e", [70, 70, 78], 16, "Powders"], [COAL, "Coal", "r", [40, 38, 38], 8, "Powders"], [ROCK, "Rock", "t", [90, 84, 82], 14, "Powders"], [SEED, "Seed", "9", [200, 230, 120], 10, "Powders"],
+    [WATER, "Water", "2", [50, 120, 230], 10, "Liquids"], [BRINE, "Salt water", "p", [80, 150, 200], 10, "Liquids"], [OIL, "Oil", "7", [70, 50, 40], 8, "Liquids"],
+    [HONEY, "Honey", "u", [230, 160, 30], 12, "Liquids"], [ACID, "Acid", "y", [120, 240, 60], 20, "Liquids"], [NITRO, "Nitro", "i", [210, 60, 170], 12, "Liquids"],
+    [CONCRETE, "Concrete", "o", [160, 158, 150], 10, "Liquids"], [LAVA, "Lava", "8", [255, 80, 20], 30, "Liquids"],
+    [GAS, "Gas", "d", [150, 200, 120], 10, "Gases"], [STEAM, "Steam", "g", [190, 210, 230], 10, "Gases"], [SMOKE, "Smoke", "h", [70, 70, 78], 12, "Gases"],
+    [WALL, "Wall", "3", [120, 122, 132], 8, "Solids"], [STONE, "Stone", "c", [105, 104, 98], 10, "Solids"], [WOOD, "Wood", "4", [122, 74, 40], 14, "Solids"],
+    [PLANT, "Plant", "6", [60, 180, 70], 20, "Solids"], [ICE, "Ice", "j", [170, 215, 245], 10, "Solids"], [METAL, "Metal", "k", [150, 160, 172], 12, "Solids"],
+    [GLASS, "Glass", "l", [195, 228, 232], 6, "Solids"], [FUSE, "Fuse", "z", [190, 120, 60], 6, "Solids"],
+    [FIRE, "Fire", "5", [255, 110, 30], 30, "Special"], [CLONER, "Cloner", "v", [230, 200, 40], 20, "Special"], [VOID, "Void", "m", [90, 30, 120], 10, "Special"],
+    [E, "Eraser", "0", [0, 0, 0], 0, "Special"],
   ];
-  const COL = {}; MATS.forEach(([id, , , c, j]) => (COL[id] = [c, j]));
-  COL[SMOKE] = [[70, 70, 78], 12]; COL[STEAM] = [[190, 210, 230], 10]; COL[ROCK] = [[90, 84, 82], 14];
-  const FLAMMABLE = new Set([WOOD, PLANT, OIL, SEED]);
-  const LIQUID = new Set([WATER, OIL, LAVA]);
-  const DENSITY = { [E]: 0, [SMOKE]: 0, [STEAM]: 0, [FIRE]: 0, [OIL]: 1, [WATER]: 2, [LAVA]: 3 };
+  const N = 32, COL = [], NAME = [];
+  MATS.forEach(([id, n, , c, j]) => { COL[id] = [c, j]; NAME[id] = n; });
+  const flag = (list) => { const a = new Uint8Array(N); list.forEach((m) => (a[m] = 1)); return a; };
+  const isPowder = flag([SAND, ROCK, SEED, SALT, SNOW, POWDER, COAL]);
+  const isLiquid = flag([WATER, OIL, LAVA, BRINE, ACID, HONEY, NITRO, CONCRETE]);
+  const isGas = flag([SMOKE, STEAM, GAS]);
+  const isStatic = flag([WALL, WOOD, PLANT, ICE, METAL, GLASS, FUSE, STONE, CLONER, VOID]);
+  const inert = flag([E, WALL, WOOD, METAL, GLASS, FUSE, STONE]); // never act on their own
+  const acidProof = flag([E, WALL, GLASS, ACID, VOID, CLONER, FIRE, WATER, BRINE, SMOKE, STEAM, GAS]);
+  const blastProof = flag([WALL, METAL, CLONER, VOID]);
+  const dens = new Float32Array(N).fill(99);
+  Object.entries({ [E]: 0, [SMOKE]: 0, [STEAM]: 0, [GAS]: 0, [FIRE]: 0, [OIL]: 1, [NITRO]: 1.5, [WATER]: 2, [ACID]: 2.2, [BRINE]: 2.4, [HONEY]: 3, [CONCRETE]: 3.5, [LAVA]: 4 }).forEach(([k, v]) => (dens[k] = v));
+  const VISC = { [LAVA]: 0.5, [HONEY]: 0.75, [CONCRETE]: 0.35 }; // chance a viscous liquid sits still this tick
+  const BURN = { [WOOD]: [0.04, 90, 80], [PLANT]: [0.12, 20, 40], [OIL]: [0.5, 20, 40], [SEED]: [0.12, 20, 30], [COAL]: [0.015, 250, 250],
+    [GAS]: [0.9, 4, 8], [FUSE]: [0.3, 12, 8], [HONEY]: [0.01, 30, 30] }; // chance per touching flame, burn time, extra random time
+  const BOOM = { [POWDER]: [0.7, 3], [NITRO]: [0.9, 6] }; // chance, blast radius
 
   let GW = 0, GH = 0, grid, life, shade, stamp, frameNo = 0, img, buf;
-  let cur = SAND, brush = 4, mouse = null, down = false;
+  let cur = SAND, brush = 4, tool = "pour", mouseS = null, down = false, pan = null, spaceHeld = false;
+  let spouts = [];
+  // View: Z = device pixels per cell, (OX, OY) = world cell at the top-left of the screen.
+  let Z = 3, OX = 0, OY = 0, VW = 1, VH = 1, dpr = 1;
   // Everything the Settings drawer can change.
-  const K = { steps: 1, fire: 1, flow: 4, grow: 1, cool: 1, density: 0.35, rain: -1, rainAmt: 0.3, cell: 0 };
+  const K = { steps: 1, fire: 1, flow: 4, grow: 1, cool: 1, acid: 1, freeze: 1, blast: 1, density: 0.35, rain: -1, rainAmt: 0.3, cell: 0, boxSize: 1, spoutRate: 0.5 };
 
-  function resize() {
-    const r = cv.getBoundingClientRect(), cell = K.cell || (r.width > 1400 ? 4 : 3);
-    const nw = Math.floor(r.width / cell), nh = Math.floor(r.height / cell);
-    const old = grid ? { grid, life, shade, GW, GH } : null;
-    GW = nw; GH = nh; cv.width = GW; cv.height = GH;
-    grid = new Uint8Array(GW * GH); life = new Int16Array(GW * GH); shade = new Int8Array(GW * GH); stamp = new Uint32Array(GW * GH);
-    if (old) for (let y = 0; y < Math.min(GH, old.GH); y++) for (let x = 0; x < Math.min(GW, old.GW); x++) {
-      const a = (GH - 1 - y) * GW + x, b = (old.GH - 1 - y) * old.GW + x; grid[a] = old.grid[b]; life[a] = old.life[b]; shade[a] = old.shade[b];
-    }
-    img = ctx.createImageData(GW, GH); buf = new Uint32Array(img.data.buffer);
+  // ---------- world & view ----------
+  function resizeView() {
+    const r = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+    VW = cv.width = Math.max(1, Math.round(r.width * dpr)); VH = cv.height = Math.max(1, Math.round(r.height * dpr));
   }
+  function rebuildWorld() {
+    const r = cv.getBoundingClientRect(), cell = K.cell || (r.width > 1400 ? 4 : 3);
+    const nw = Math.max(40, Math.floor(r.width / cell * K.boxSize)), nh = Math.max(30, Math.floor(r.height / cell * K.boxSize));
+    if (nw === GW && nh === GH) return;
+    const old = grid ? { grid, life, shade, GW, GH } : null;
+    GW = nw; GH = nh; off.width = GW; off.height = GH;
+    grid = new Uint8Array(GW * GH); life = new Int16Array(GW * GH); shade = new Int8Array(GW * GH); stamp = new Uint32Array(GW * GH);
+    if (old) {
+      for (let y = 0; y < Math.min(GH, old.GH); y++) for (let x = 0; x < Math.min(GW, old.GW); x++) {
+        const a = (GH - 1 - y) * GW + x, b = (old.GH - 1 - y) * old.GW + x; grid[a] = old.grid[b]; life[a] = old.life[b]; shade[a] = old.shade[b];
+      }
+      spouts.forEach((s) => (s.y += GH - old.GH));
+      spouts = spouts.filter((s) => inb(s.x, s.y));
+    }
+    img = offCtx.createImageData(GW, GH); buf = new Uint32Array(img.data.buffer);
+  }
+  const fitZ = () => Math.min(VW / GW, VH / GH);
+  function clampView() {
+    const vw = VW / Z, vh = VH / Z;
+    OX = vw >= GW ? (GW - vw) / 2 : Math.max(0, Math.min(GW - vw, OX));
+    OY = vh >= GH ? (GH - vh) / 2 : Math.max(0, Math.min(GH - vh, OY));
+  }
+  function fitView() { Z = fitZ(); clampView(); }
+  function zoomAt(f, sx, sy) {
+    const wx = OX + sx / Z, wy = OY + sy / Z;
+    Z = Math.max(fitZ(), Math.min(48 * dpr, Z * f));
+    OX = wx - sx / Z; OY = wy - sy / Z; clampView();
+  }
+  function relayout() { resizeView(); rebuildWorld(); fitView(); }
 
   const idx = (x, y) => y * GW + x;
   const inb = (x, y) => x >= 0 && y >= 0 && x < GW && y < GH;
-  function set(i, m, l) { grid[i] = m; life[i] = l || 0; shade[i] = (Math.random() * 2 - 1) * 127; stamp[i] = frameNo; }
+  function set(i, m, l) { grid[i] = m; life[i] = l || 0; shade[i] = (R() * 2 - 1) * 127; stamp[i] = frameNo; }
   function swap(i, j) {
     const g = grid[i], l = life[i], s = shade[i];
     grid[i] = grid[j]; life[i] = life[j]; shade[i] = shade[j];
     grid[j] = g; life[j] = l; shade[j] = s; stamp[i] = stamp[j] = frameNo;
   }
   const at = (x, y) => (inb(x, y) ? grid[idx(x, y)] : WALL);
+  const lifeFor = (m) => (m === FIRE ? 30 + R() * 50 : m === SMOKE || m === STEAM ? 100 + R() * 80 : 0);
 
-  function tryMove(x, y, nx, ny, canDisplace) {
+  function tryMove(i, nx, ny, canDisplace) {
     if (!inb(nx, ny)) return false;
     const j = idx(nx, ny), t = grid[j];
-    if (t === E || canDisplace(t)) { swap(idx(x, y), j); return true; }
+    if (t === E || canDisplace(t)) { swap(i, j); return true; }
     return false;
   }
   function neighbours(x, y, fn) { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && inb(x + dx, y + dy)) fn(idx(x + dx, y + dy), x + dx, y + dy); }
+  function rnb(x, y) { // one random neighbour, or -1
+    const dx = ((R() * 3) | 0) - 1, dy = ((R() * 3) | 0) - 1;
+    if (!(dx || dy) || !inb(x + dx, y + dy)) return -1;
+    return idx(x + dx, y + dy);
+  }
 
-  function update(x, y) {
-    const i = idx(x, y), m = grid[i];
-    if (m === E || m === WALL || stamp[i] === frameNo) return;
-    const dir = Math.random() < 0.5 ? -1 : 1;
+  // ---------- chemistry ----------
+  function explode(cx, cy, r) {
+    r = Math.max(1, Math.round(r));
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r) continue;
+      const x = cx + dx, y = cy + dy; if (!inb(x, y)) continue;
+      const j = idx(x, y), t = grid[j];
+      if (blastProof[t] || (t === STONE && R() < 0.7)) continue;
+      if (t === WATER || t === BRINE) { set(j, STEAM, 60 + R() * 60); continue; }
+      const q = R();
+      set(j, q < 0.6 ? FIRE : q < 0.8 ? SMOKE : E, q < 0.6 ? 6 + R() * 14 : 40 + R() * 40);
+    }
+  }
+  function ignite(j, t) {
+    const b = BOOM[t];
+    if (b) { if (R() < b[0]) explode(j % GW, (j / GW) | 0, b[1] * K.blast); return; }
+    const f = BURN[t];
+    if (f && R() < f[0] * K.fire) set(j, FIRE, f[1] + R() * f[2]);
+  }
+  const quench = (j, t) => set(j, t === BRINE && R() < 0.3 ? SALT : STEAM, 60 + R() * 70); // water meets heat
+
+  function update(x, y, i, m) {
+    const dir = R() < 0.5 ? -1 : 1;
+
+    if (isPowder[m]) {
+      if (m === SNOW && R() < 0.5) return; // snow drifts down slowly
+      const sinks = m === SNOW ? (t) => isGas[t] || t === FIRE : (t) => isLiquid[t] || isGas[t] || t === FIRE;
+      if (tryMove(i, x, y + 1, sinks) || tryMove(i, x + dir, y + 1, sinks) || tryMove(i, x - dir, y + 1, sinks)) return;
+      if (m === SEED) { // a seed that lands next to water sprouts
+        let wet = false; neighbours(x, y, (j) => { if (grid[j] === WATER) wet = true; });
+        if (wet && at(x, y + 1) !== E) set(i, PLANT, 40 + R() * 60);
+      } else if (m === SALT && R() < 0.06) { // salt dissolves in water and melts ice
+        const j = rnb(x, y);
+        if (j >= 0) { const t = grid[j]; if (t === WATER) { set(j, BRINE); set(i, E); } else if (t === ICE || t === SNOW) set(j, WATER); }
+      } else if (m === SNOW && R() < 0.02) { // snow sitting in water slowly melts
+        const j = rnb(x, y); if (j >= 0 && (grid[j] === WATER || grid[j] === BRINE)) set(i, WATER);
+      }
+      return;
+    }
+
+    if (isLiquid[m]) {
+      if (m === ACID && R() < 0.25 * K.acid) {
+        const j = rnb(x, y);
+        if (j >= 0) {
+          const t = grid[j];
+          if (!acidProof[t] && R() < (t === METAL ? 0.08 : 0.6)) {
+            set(j, R() < 0.25 ? SMOKE : E, 50);
+            if (R() < 0.35) { set(i, R() < 0.3 ? SMOKE : E, 50); return; } // acid is used up as it eats
+          }
+        }
+      }
+      if (VISC[m] && R() < VISC[m]) return;
+      const d = dens[m], lighter = (t) => dens[t] < d;
+      if (tryMove(i, x, y + 1, lighter) || tryMove(i, x + dir, y + 1, lighter) || tryMove(i, x - dir, y + 1, lighter)) return;
+      if (m === CONCRETE && ++life[i] > 140) { set(i, STONE); return; } // settled concrete sets
+      if (m === LAVA) {
+        let cooled = false;
+        neighbours(x, y, (j) => {
+          const t = grid[j];
+          if (t === WATER || t === BRINE) { quench(j, t); cooled = true; }
+          else if (t === ICE || t === SNOW) { set(j, WATER); if (R() < 0.3) cooled = true; }
+          else if (t === SAND && R() < 0.004) set(j, GLASS);
+          else if (R() < 0.3) ignite(j, t);
+        });
+        if (grid[i] !== LAVA) return; // an explosion took it
+        if (cooled || R() < 0.003 * K.cool) { set(i, ROCK); return; }
+      }
+      const spread = m === LAVA || m === HONEY ? 1 : m === CONCRETE ? 2 : K.flow;
+      for (let s = 1; s <= spread; s++) { if (at(x + dir * s, y) !== E) break; if (s === spread || at(x + dir * s, y + 1) === E) { swap(i, idx(x + dir * s, y)); return; } }
+      return;
+    }
+
     switch (m) {
-      case SAND: case ROCK: case SEED: {
-        const sinks = (t) => LIQUID.has(t) || t === SMOKE || t === STEAM || t === FIRE;
-        if (tryMove(x, y, x, y + 1, sinks) || tryMove(x, y, x + dir, y + 1, sinks) || tryMove(x, y, x - dir, y + 1, sinks)) return;
-        if (m === SEED) { // a seed that lands on sand next to water sprouts
-          let wet = false; neighbours(x, y, (j) => { if (grid[j] === WATER) wet = true; });
-          if (wet && at(x, y + 1) !== E) { set(i, PLANT, 40 + Math.random() * 60); }
-        }
-        return;
-      }
-      case WATER: case OIL: case LAVA: {
-        if (m === LAVA && Math.random() < 0.5) return; // lava is sluggish
-        const heavier = (t) => (DENSITY[t] ?? 99) < DENSITY[m];
-        if (tryMove(x, y, x, y + 1, heavier) || tryMove(x, y, x + dir, y + 1, heavier) || tryMove(x, y, x - dir, y + 1, heavier)) return;
-        const spread = m === LAVA ? 1 : K.flow;
-        for (let s = 1; s <= spread; s++) { if (at(x + dir * s, y) !== E) break; if (s === spread || at(x + dir * s, y + 1) === E) { swap(i, idx(x + dir * s, y)); return; } }
-        if (m === LAVA) {
-          neighbours(x, y, (j, nx, ny) => {
-            if (grid[j] === WATER) { set(j, STEAM, 60 + Math.random() * 60); set(i, ROCK); }
-            else if (FLAMMABLE.has(grid[j]) && Math.random() < 0.3) set(j, FIRE, 30 + Math.random() * 40);
-          });
-          if (Math.random() < 0.003 * K.cool) set(i, ROCK);
-        }
-        return;
-      }
       case FIRE: {
-        life[i]--;
-        if (life[i] <= 0) { set(i, Math.random() < 0.4 ? SMOKE : E, 80 + Math.random() * 60); return; }
+        if (--life[i] <= 0) { set(i, R() < 0.4 ? SMOKE : E, 80 + R() * 60); return; }
         let doused = false;
         neighbours(x, y, (j) => {
           const t = grid[j];
-          if (t === WATER) { set(j, STEAM, 80 + Math.random() * 60); doused = true; }
-          else if (FLAMMABLE.has(t) && Math.random() < (t === OIL ? 0.5 : t === PLANT ? 0.12 : 0.04) * K.fire) set(j, FIRE, t === WOOD ? 90 + Math.random() * 80 : 20 + Math.random() * 40);
+          if (t === WATER || t === BRINE) { quench(j, t); doused = true; }
+          else if (t === ICE || t === SNOW) { if (R() < 0.05) set(j, WATER); }
+          else ignite(j, t);
         });
+        if (grid[i] !== FIRE) return;
         if (doused) { set(i, SMOKE, 60); return; }
-        if (Math.random() < 0.5) tryMove(x, y, x + (Math.random() * 3 | 0) - 1, y - 1, (t) => t === SMOKE);
-        stamp[i] = frameNo; shade[i] = (Math.random() * 2 - 1) * 127;
+        if (R() < 0.5) tryMove(i, x + ((R() * 3) | 0) - 1, y - 1, (t) => t === SMOKE);
+        stamp[i] = frameNo; shade[i] = (R() * 2 - 1) * 127;
         return;
       }
-      case SMOKE: case STEAM: {
-        life[i]--;
-        if (life[i] <= 0) { set(i, m === STEAM && Math.random() < 0.35 ? WATER : E); return; }
-        const r = Math.random();
-        if (r < 0.6) tryMove(x, y, x + (Math.random() * 3 | 0) - 1, y - 1, (t) => LIQUID.has(t) && t !== LAVA);
-        else tryMove(x, y, x + dir, y, () => false);
+      case SMOKE: case STEAM: case GAS: {
+        if (m !== GAS && --life[i] <= 0) { set(i, m === STEAM && R() < 0.35 ? WATER : E); return; }
+        const r = R(), up = m === GAS ? 0.35 : 0.6;
+        if (r < up) tryMove(i, x + ((R() * 3) | 0) - 1, y - 1, (t) => isLiquid[t] && t !== LAVA);
+        else if (m === GAS && r > 0.9) tryMove(i, x + dir, y + 1, () => false); // gas diffuses, not just rises
+        else tryMove(i, x + dir, y, () => false);
         return;
       }
       case PLANT: {
-        if (life[i] > 0 && Math.random() < 0.06 * K.grow) { // young shoots creep upward, drinking water
-          const nx = x + (Math.random() * 3 | 0) - 1, ny = y - 1;
+        if (life[i] > 0 && R() < 0.06 * K.grow) { // young shoots creep upward, drinking water
+          const nx = x + ((R() * 3) | 0) - 1, ny = y - 1;
           if (inb(nx, ny) && (grid[idx(nx, ny)] === E || grid[idx(nx, ny)] === WATER)) { set(idx(nx, ny), PLANT, life[i] - 1); life[i] = 0; }
         }
-        if (Math.random() < 0.02 * K.grow) neighbours(x, y, (j) => { if (grid[j] === WATER && Math.random() < 0.3) set(j, PLANT, 6); });
+        if (R() < 0.02 * K.grow) neighbours(x, y, (j) => { if (grid[j] === WATER && R() < 0.3) set(j, PLANT, 6); });
         return;
       }
-      case WOOD: return;
+      case ICE: {
+        if (R() < 0.1 * K.freeze) {
+          const j = rnb(x, y);
+          if (j >= 0) { const t = grid[j]; if (t === WATER) set(j, ICE); else if ((t === BRINE || t === SALT) && R() < 0.2) set(i, WATER); }
+        }
+        return;
+      }
+      case CLONER: { // copies the first thing that touches it, forever
+        if (!life[i]) { neighbours(x, y, (j) => { const t = grid[j]; if (t !== E && t !== CLONER && t !== VOID && t !== WALL) life[i] = t; }); return; }
+        if (R() < 0.3) { const j = rnb(x, y); if (j >= 0 && grid[j] === E) set(j, life[i], lifeFor(life[i])); }
+        return;
+      }
+      case VOID: {
+        neighbours(x, y, (j) => { const t = grid[j]; if (t !== E && t !== VOID && t !== CLONER && t !== WALL) set(j, E); });
+        return;
+      }
     }
   }
 
   function step() {
     frameNo++;
     const lr = frameNo & 1;
-    for (let y = GH - 1; y >= 0; y--) for (let k = 0; k < GW; k++) update(lr ? k : GW - 1 - k, y);
-    // Rising things (fire, smoke, steam) read better updated top-down.
+    for (let y = GH - 1; y >= 0; y--) {
+      const row = y * GW;
+      for (let k = 0; k < GW; k++) {
+        const x = lr ? k : GW - 1 - k, i = row + x, m = grid[i];
+        if (inert[m] || stamp[i] === frameNo) continue;
+        update(x, y, i, m);
+      }
+    }
   }
 
+  // ---------- brush & spouts ----------
+  const toCell = (s) => [Math.floor(OX + s[0] / Z), Math.floor(OY + s[1] / Z)];
   function paint() {
-    if (!mouse) return;
-    const [mx, my] = mouse, r = brush;
+    if (!mouseS) return;
+    const [mx, my] = toCell(mouseS), r = brush;
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy > r * r) continue;
       const x = mx + dx, y = my + dy; if (!inb(x, y)) continue;
       const i = idx(x, y);
       if (cur === E) { set(i, E); continue; }
-      const solid = cur === WALL || cur === WOOD || cur === PLANT;
       if (grid[i] !== E && cur !== FIRE) continue;
-      if (!solid && Math.random() > K.density) continue; // scatter loose stuff
-      set(i, cur, cur === FIRE ? 30 + Math.random() * 50 : cur === PLANT ? 0 : 0);
+      if (!isStatic[cur] && R() > K.density) continue; // scatter loose stuff
+      set(i, cur, lifeFor(cur));
     }
   }
+  const spoutR = () => Math.min(brush, 6);
+  function toggleSpout([x, y]) {
+    const hit = spouts.findIndex((s) => Math.hypot(s.x - x, s.y - y) <= Math.max(s.r + 1, 8 / Z));
+    if (hit >= 0) spouts.splice(hit, 1);
+    else if (inb(x, y)) spouts.push({ x, y, m: cur, r: spoutR() });
+  }
+  function emitSpouts() {
+    for (const s of spouts) {
+      const r = s.m === E ? s.r + 1 : s.r; // an Eraser spout is a drain
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r) continue;
+        const x = s.x + dx, y = s.y + dy; if (!inb(x, y)) continue;
+        const i = idx(x, y);
+        if (s.m === E) { if (grid[i] !== WALL) set(i, E); }
+        else if (grid[i] === E && R() < K.spoutRate) set(i, s.m, lifeFor(s.m));
+      }
+    }
+  }
+  function rain() {
+    if (K.rain < 0) return;
+    const n = Math.max(1, Math.round(GW * K.rainAmt * 0.05));
+    for (let k = 0; k < n; k++) { const i = idx((R() * GW) | 0, 0); if (grid[i] === E) set(i, K.rain, lifeFor(K.rain)); }
+  }
 
+  // ---------- drawing ----------
+  const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
   function render() {
     let n = 0;
     for (let i = 0; i < grid.length; i++) {
@@ -186,19 +349,43 @@
       n++;
       const [c, j] = COL[m]; let s = (shade[i] / 127) * j, r = c[0] + s, g = c[1] + s, b = c[2] + s;
       if (m === FIRE) { const f = Math.min(1, life[i] / 60); r = 255; g = 60 + f * 170 + s; b = 20 + f * 60; }
-      if (m === LAVA) { g += Math.sin(frameNo * 0.1 + i) * 30; }
-      if (m === SMOKE || m === STEAM) { const a = Math.min(1, life[i] / 100); r = 11 + (r - 11) * a; g = 10 + (g - 10) * a; b = 8 + (b - 8) * a; }
+      else if (m === LAVA) g += Math.sin(frameNo * 0.1 + i) * 30;
+      else if (m === ACID) g += Math.sin(frameNo * 0.15 + i * 0.7) * 25;
+      else if (m === SMOKE || m === STEAM || m === GAS) {
+        const a = m === GAS ? 0.45 : Math.min(1, life[i] / 100); r = 11 + (r - 11) * a; g = 10 + (g - 10) * a; b = 8 + (b - 8) * a;
+      } else if (m === CLONER && life[i]) { const k = COL[life[i]][0], p = 0.5 + 0.3 * Math.sin(frameNo * 0.2); r = r * (1 - p) + k[0] * p; g = g * (1 - p) + k[1] * p; b = b * (1 - p) + k[2] * p; }
+      else if (m === VOID) { const p = 0.6 + 0.4 * Math.sin(frameNo * 0.08 + (i % GW) * 0.3); r *= p; g *= p; b *= p; }
       buf[i] = 0xff000000 | (Math.max(0, Math.min(255, b)) << 16) | (Math.max(0, Math.min(255, g)) << 8) | Math.max(0, Math.min(255, r));
     }
-    ctx.putImageData(img, 0, 0);
-    if (mouse) {
-      ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.arc(mouse[0] + 0.5, mouse[1] + 0.5, brush + 0.5, 0, 7); ctx.stroke();
+    offCtx.putImageData(img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#040406"; ctx.fillRect(0, 0, VW, VH);
+    ctx.imageSmoothingEnabled = Z < 1;
+    ctx.setTransform(Z, 0, 0, Z, -OX * Z, -OY * Z);
+    ctx.drawImage(off, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const sx = (wx) => (wx - OX) * Z, sy = (wy) => (wy - OY) * Z;
+    ctx.strokeStyle = "rgba(255,255,255,.14)"; ctx.lineWidth = dpr; ctx.strokeRect(sx(0) - dpr / 2, sy(0) - dpr / 2, GW * Z + dpr, GH * Z + dpr);
+    for (const s of spouts) { // spout markers
+      const cx = sx(s.x + 0.5), cy = sy(s.y + 0.5), rr = Math.max(5 * dpr, (s.r + 0.5) * Z);
+      ctx.setLineDash(s.m === E ? [3 * dpr, 3 * dpr] : []);
+      ctx.strokeStyle = s.m === E ? "rgba(200,140,255,.8)" : rgb(COL[s.m][0]); ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, 7); ctx.stroke();
+      ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(cx, cy, 2 * dpr, 0, 7); ctx.fill();
     }
-    if (frameNo % 15 === 0) $("count").textContent = `${n.toLocaleString()} grains`;
+    ctx.setLineDash([]);
+    if (mouseS && !pan) {
+      const [cx, cy] = toCell(mouseS), r = tool === "spout" ? spoutR() : brush;
+      ctx.strokeStyle = tool === "spout" ? "rgba(255,179,71,.8)" : "rgba(255,255,255,.5)"; ctx.lineWidth = dpr;
+      ctx.beginPath(); ctx.arc(sx(cx + 0.5), sy(cy + 0.5), Math.max(3 * dpr, (r + 0.5) * Z), 0, 7); ctx.stroke();
+      if (tool === "spout") { ctx.beginPath(); ctx.moveTo(sx(cx + 0.5), sy(cy + 0.5) - 6 * dpr); ctx.lineTo(sx(cx + 0.5), sy(cy + 0.5) + 6 * dpr); ctx.moveTo(sx(cx + 0.5) - 6 * dpr, sy(cy + 0.5)); ctx.lineTo(sx(cx + 0.5) + 6 * dpr, sy(cy + 0.5)); ctx.stroke(); }
+    }
+    if (frameNo % 15 === 0) $("count").textContent = `${n.toLocaleString()} grains · box ${GW}×${GH}${spouts.length ? ` · ${spouts.length} spout${spouts.length > 1 ? "s" : ""}` : ""}`;
+    $("zoomLbl").textContent = Math.round((Z / fitZ()) * 100) + "%";
   }
 
   function scene() {
-    grid.fill(E); life.fill(0);
+    grid.fill(E); life.fill(0); spouts = [];
     const g = Math.floor(GH * 0.78);
     for (let x = 0; x < GW; x++) for (let y = g + Math.round(Math.sin(x * 0.04) * 6); y < GH; y++) set(idx(x, y), SAND);
     const bw = Math.floor(GW * 0.22), bx = Math.floor(GW * 0.6);
@@ -206,34 +393,65 @@
       if (x === bx || x === bx + bw - 1 || y === Math.floor(GH * 0.6) - 1) set(idx(x, y), WALL); else set(idx(x, y), WATER);
     }
     for (let x = Math.floor(GW * 0.12); x < GW * 0.16; x++) for (let y = Math.floor(GH * 0.5); y < g; y++) set(idx(x, y), WOOD);
-    for (let x = Math.floor(GW * 0.06); x < GW * 0.22; x++) for (let y = Math.floor(GH * 0.42); y < GH * 0.5; y++) if (Math.random() < 0.8) set(idx(x, y), PLANT);
-    for (let x = Math.floor(GW * 0.3); x < GW * 0.42; x++) for (let y = Math.floor(GH * 0.1); y < GH * 0.16; y++) if (Math.random() < 0.6) set(idx(x, y), LAVA);
+    for (let x = Math.floor(GW * 0.06); x < GW * 0.22; x++) for (let y = Math.floor(GH * 0.42); y < GH * 0.5; y++) if (R() < 0.8) set(idx(x, y), PLANT);
+    for (let x = Math.floor(GW * 0.3); x < GW * 0.42; x++) for (let y = Math.floor(GH * 0.1); y < GH * 0.16; y++) if (R() < 0.6) set(idx(x, y), LAVA);
   }
 
-  $("mats").innerHTML = MATS.map(([id, n, k, c]) => `<button class="mat ${id === cur ? "on" : ""}" data-id="${id}"><i style="background:${id === E ? "transparent;border:1px dashed #888" : `rgb(${c})`}"></i>${n} <kbd>${k}</kbd></button>`).join("");
+  // ---------- controls ----------
+  const groups = [...new Set(MATS.map((m) => m[5]))];
+  $("mats").innerHTML = groups.map((gr) => `<span class="grp">${gr}</span>` + MATS.filter((m) => m[5] === gr).map(([id, n, k, c]) =>
+    `<button class="mat ${id === cur ? "on" : ""}" data-id="${id}"><i style="background:${id === E ? "transparent;border:1px dashed #888" : rgb(c)}"></i>${n} <kbd>${k}</kbd></button>`).join("")).join("");
   function choose(id) { cur = id; document.querySelectorAll(".mat").forEach((b) => b.classList.toggle("on", +b.dataset.id === id)); }
+  function setTool(t) { tool = t; $("toolPour").classList.toggle("on", t === "pour"); $("toolSpout").classList.toggle("on", t === "spout"); }
   $("mats").addEventListener("click", (e) => { const b = e.target.closest(".mat"); if (b) choose(+b.dataset.id); });
-  window.addEventListener("keydown", (e) => { const m = MATS.find((m) => m[2] === e.key); if (m) choose(m[0]); });
+  $("toolPour").onclick = () => setTool("pour");
+  $("toolSpout").onclick = () => setTool("spout");
   $("size").addEventListener("input", (e) => (brush = +e.target.value));
-  $("clear").onclick = () => { grid.fill(E); life.fill(0); };
+  $("clear").onclick = () => { grid.fill(E); life.fill(0); spouts = []; };
   $("scene").onclick = scene;
+  $("zoomIn").onclick = () => zoomAt(1.4, VW / 2, VH / 2);
+  $("zoomOut").onclick = () => zoomAt(1 / 1.4, VW / 2, VH / 2);
+  $("fit").onclick = fitView;
+  window.addEventListener("keydown", (e) => {
+    if (e.target.closest && e.target.closest("input, textarea, select")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " ") { spaceHeld = true; e.preventDefault(); return; }
+    if (e.key === "=" || e.key === "+") return zoomAt(1.25, mouseS ? mouseS[0] : VW / 2, mouseS ? mouseS[1] : VH / 2);
+    if (e.key === "-" || e.key === "_") return zoomAt(0.8, mouseS ? mouseS[0] : VW / 2, mouseS ? mouseS[1] : VH / 2);
+    const key = e.key.toLowerCase();
+    if (key === "f") return fitView();
+    if (key === "x") return setTool(tool === "spout" ? "pour" : "spout");
+    const m = MATS.find((m) => m[2] === key); if (m) choose(m[0]);
+  });
+  window.addEventListener("keyup", (e) => { if (e.key === " ") spaceHeld = false; });
 
-  const cell = (e) => { const r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) / r.width * GW), Math.floor((e.clientY - r.top) / r.height * GH)]; };
-  cv.addEventListener("pointerdown", (e) => { down = true; mouse = cell(e); cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener("pointermove", (e) => (mouse = cell(e)));
-  cv.addEventListener("pointerup", () => (down = false));
-  cv.addEventListener("pointerleave", () => { if (!down) mouse = null; });
+  const screenPt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
+  cv.addEventListener("pointerdown", (e) => {
+    mouseS = screenPt(e); cv.setPointerCapture(e.pointerId);
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceHeld)) { pan = { s: mouseS, ox: OX, oy: OY }; cv.style.cursor = "grabbing"; e.preventDefault(); return; }
+    if (e.button !== 0) return;
+    if (tool === "spout") { toggleSpout(toCell(mouseS)); return; }
+    down = true;
+  });
+  cv.addEventListener("pointermove", (e) => {
+    mouseS = screenPt(e);
+    if (pan) { OX = pan.ox - (mouseS[0] - pan.s[0]) / Z; OY = pan.oy - (mouseS[1] - pan.s[1]) / Z; clampView(); }
+  });
+  cv.addEventListener("pointerup", () => { down = false; pan = null; cv.style.cursor = "none"; });
+  cv.addEventListener("pointerleave", () => { if (!down && !pan) mouseS = null; });
+  cv.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const s = screenPt(e), dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+    zoomAt(Math.exp(-dy * 0.0015), s[0], s[1]);
+  }, { passive: false });
 
-  function rain() {
-    if (K.rain < 0) return;
-    const n = Math.max(1, Math.round(GW * K.rainAmt * 0.05));
-    for (let k = 0; k < n; k++) { const i = idx((Math.random() * GW) | 0, 0); if (grid[i] === E) set(i, K.rain, K.rain === FIRE ? 40 : 0); }
-  }
   let acc = 0;
   function frame() {
     if (down) paint();
     acc += K.steps;
-    while (acc >= 1) { rain(); step(); acc -= 1; }
+    while (acc >= 1) { rain(); emitSpouts(); step(); acc -= 1; }
     render(); requestAnimationFrame(frame);
   }
 
@@ -245,14 +463,21 @@
   tw.slider({ label: "How far liquids run", min: 1, max: 12, step: 1, value: K.flow, fmt: (v) => v + " cells", onInput: (v) => (K.flow = v) });
   tw.slider({ label: "Plant growth", min: 0, max: 8, step: 0.1, value: K.grow, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.grow = v) });
   tw.slider({ label: "Lava cools", min: 0, max: 20, step: 0.5, value: K.cool, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.cool = v) });
+  tw.slider({ label: "Acid strength", min: 0, max: 4, step: 0.1, value: K.acid, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.acid = v) });
+  tw.slider({ label: "Ice freezes water", min: 0, max: 5, step: 0.1, value: K.freeze, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.freeze = v) });
+  tw.slider({ label: "Explosion size", min: 0.3, max: 4, step: 0.1, value: K.blast, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.blast = v) });
   tw.section("Weather");
-  tw.choice({ label: "It's raining", options: [{ value: -1, label: "Nothing" }, ...MATS.filter((m) => m[0] !== E && m[0] !== WALL && m[0] !== WOOD).map((m) => ({ value: m[0], label: m[1] }))], value: -1, onPick: (v) => (K.rain = +v) });
+  tw.choice({ label: "It's raining", options: [{ value: -1, label: "Nothing" }, ...MATS.filter((m) => m[0] !== E && !isStatic[m[0]]).map((m) => ({ value: m[0], label: m[1] }))], value: -1, onPick: (v) => (K.rain = +v) });
   tw.slider({ label: "How hard", min: 0.02, max: 2, step: 0.02, value: K.rainAmt, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.rainAmt = v) });
-  tw.section("Brush and grid");
+  tw.section("Spouts");
+  tw.slider({ label: "Spout flow", min: 0.05, max: 1, step: 0.05, value: K.spoutRate, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.spoutRate = v) });
+  tw.buttons([["Remove all spouts", () => (spouts = [])]]);
+  tw.section("Brush and box");
   tw.slider({ label: "Pour density", min: 0.05, max: 1, step: 0.05, value: K.density, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.density = v) });
-  tw.choice({ label: "Grain size", options: [{ value: 0, label: "Auto" }, { value: 2, label: "Fine" }, { value: 3, label: "Medium" }, { value: 5, label: "Chunky" }, { value: 8, label: "Huge" }], value: 0, onPick: (v) => { K.cell = +v; resize(); } });
-  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
-  resize(); scene(); requestAnimationFrame(frame);
+  tw.choice({ label: "Box size (bigger is slower)", options: [{ value: 1, label: "Screen" }, { value: 1.5, label: "1.5×" }, { value: 2, label: "2×" }, { value: 3, label: "3×" }, { value: 4, label: "4×" }], value: 1, onPick: (v) => { K.boxSize = +v; relayout(); } });
+  tw.choice({ label: "Grain size", options: [{ value: 0, label: "Auto" }, { value: 2, label: "Fine" }, { value: 3, label: "Medium" }, { value: 5, label: "Chunky" }, { value: 8, label: "Huge" }], value: 0, onPick: (v) => { K.cell = +v; relayout(); } });
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(relayout, 150); });
+  relayout(); scene(); requestAnimationFrame(frame);
 })();
 </script>
 </body>
