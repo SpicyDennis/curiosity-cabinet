@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Birthday Room · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff8fab; }
+    main { max-width: 1100px; margin: 0 auto; padding: 36px 24px 60px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 32px; align-items: center; }
+    svg#ring { width: 100%; max-height: 76vh; display: block; }
+    h1 { font-size: clamp(32px, 4.5vw, 48px); margin: 0; letter-spacing: -0.02em; line-height: 1.05; }
+    .q { color: var(--muted); margin: 10px 0 26px; font-size: 16px; }
+    .big { font-family: var(--mono); font-size: 64px; line-height: 1; }
+    .big small { font-size: 16px; color: var(--muted); font-family: var(--font); }
+    .status { margin: 10px 0 22px; min-height: 3em; font-size: 15px; }
+    .status .yes { color: var(--accent); font-weight: 600; }
+    .status .no { color: var(--muted); }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btns button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .btns button:hover { border-color: var(--accent); }
+    .btns button.primary { background: var(--accent); border-color: var(--accent); color: #2a0a12; font-weight: 600; }
+    .odds { margin-top: 26px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .odds .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .odds .row b { color: var(--text); font-family: var(--mono); font-weight: 400; }
+    svg#curve { width: 100%; height: 120px; display: block; margin-top: 10px; overflow: visible; }
+    .sim { margin-top: 12px; font-size: 13px; color: var(--muted); min-height: 1.5em; }
+    .sim b { color: var(--text); font-family: var(--mono); font-weight: 400; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <svg id="ring" viewBox="-300 -300 600 600"></svg>
+    <div>
+      <h1>The Birthday Room</h1>
+      <p class="q">How many people need to walk in before two of them probably share a birthday?</p>
+      <div class="big" id="n">0 <small>people</small></div>
+      <div class="status" id="status"></div>
+      <div class="btns">
+        <button class="primary" id="add1">Someone walks in</button>
+        <button id="add10">+10</button>
+        <button id="to23">Make it 23</button>
+        <button id="empty">Empty the room</button>
+      </div>
+      <div class="odds">
+        <div class="row"><span>Chance of a shared birthday</span><b id="p">0%</b></div>
+        <svg id="curve" viewBox="0 0 300 100" preserveAspectRatio="none"></svg>
+        <div class="btns" style="margin-top:12px"><button id="sim">Fill 10,000 rooms this size</button></div>
+        <div class="sim" id="simOut"></div>
+      </div>
+    </div>
+  </main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const ring = $("ring"), R = 200;
+  let people = []; // day of year per person
+
+  const P = (n) => { let q = 1; for (let i = 0; i < n; i++) q *= (365 - i) / 365; return 1 - q; };
+  const ang = (d) => -Math.PI / 2 + ((d + 0.5) / 365) * Math.PI * 2;
+  const dayName = (d) => { let m = 0; while (d >= MDAYS[m]) { d -= MDAYS[m]; m++; } return `${MONTHS[m]} ${d + 1}`; };
+
+  function el(tag, attrs, parent = ring) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    parent.appendChild(e); return e;
+  }
+
+  // static calendar ring
+  el("circle", { r: R, fill: "none", stroke: "#262c3d", "stroke-width": 1 });
+  let acc = 0;
+  MONTHS.forEach((m, i) => {
+    const a = ang(acc - 0.5);
+    el("line", { x1: Math.cos(a) * (R - 10), y1: Math.sin(a) * (R - 10), x2: Math.cos(a) * (R + 10), y2: Math.sin(a) * (R + 10), stroke: "#3a4155" });
+    const mid = ang(acc + MDAYS[i] / 2);
+    const t = el("text", { x: Math.cos(mid) * (R - 26), y: Math.sin(mid) * (R - 26) + 4, fill: "#8a93a8", "font-size": 12, "text-anchor": "middle", "font-family": "Segoe UI, sans-serif" });
+    t.textContent = m;
+    acc += MDAYS[i];
+  });
+  const links = el("g", {}), dots = el("g", {});
+  const center = el("text", { x: 0, y: 8, fill: "#e8ebf2", "font-size": 26, "text-anchor": "middle", "font-family": "Cascadia Code, Consolas, monospace" });
+  const center2 = el("text", { x: 0, y: 32, fill: "#8a93a8", "font-size": 12, "text-anchor": "middle", "font-family": "Segoe UI, sans-serif" });
+
+  function render(newest) {
+    const byDay = new Map();
+    people.forEach((d, i) => { if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(i); });
+    dots.innerHTML = ""; links.innerHTML = "";
+    const shared = [...byDay.entries()].filter(([, v]) => v.length > 1);
+    for (const [d, list] of byDay) {
+      const a = ang(d), hit = list.length > 1;
+      list.forEach((i, k) => {
+        const r = R + 14 + k * 13;
+        const c = el("circle", { cx: Math.cos(a) * r, cy: Math.sin(a) * r, r: hit ? 6 : 5, fill: hit ? "#ff8fab" : "#7cc4ff", opacity: hit ? 1 : 0.8 }, dots);
+        if (i === newest) {
+          c.innerHTML = `<animate attributeName="r" from="16" to="${hit ? 6 : 5}" dur="0.4s" fill="freeze"/>`;
+        }
+      });
+      if (hit) el("line", { x1: 0, y1: 0, x2: Math.cos(a) * (R - 4), y2: Math.sin(a) * (R - 4), stroke: "#ff8fab", "stroke-width": 1.5, opacity: 0.6 }, links);
+    }
+    const n = people.length;
+    $("n").innerHTML = `${n} <small>${n === 1 ? "person" : "people"}</small>`;
+    center.textContent = shared.length ? `${shared.length} match${shared.length > 1 ? "es" : ""}` : n ? "no match" : "";
+    center2.textContent = shared.length ? shared.slice(0, 3).map(([d]) => dayName(d)).join(" · ") : "";
+    $("status").innerHTML = !n ? `<span class="no">The room is empty.</span>`
+      : shared.length ? `<span class="yes">Two people share ${dayName(shared[0][0])}.</span> <span class="no">${n} people, ${(n * (n - 1)) / 2} possible pairs.</span>`
+      : `<span class="no">No shared birthday yet. ${(n * (n - 1)) / 2} pairs to check.</span>`;
+    $("p").textContent = `${(P(n) * 100).toFixed(n > 60 ? 4 : 1)}%`;
+    drawCurve(n);
+  }
+
+  function drawCurve(n) {
+    const X = (k) => (k / 80) * 300, Y = (p) => 100 - p * 100;
+    let d = "";
+    for (let k = 0; k <= 80; k++) d += `${k ? "L" : "M"}${X(k)},${Y(P(k))}`;
+    const m = Math.min(n, 80);
+    $("curve").innerHTML = `
+      <line x1="0" x2="300" y1="50" y2="50" stroke="#3a4155" stroke-dasharray="3 4"/>
+      <line x1="${X(23)}" x2="${X(23)}" y1="0" y2="100" stroke="#3a4155" stroke-dasharray="3 4"/>
+      <text x="${X(23) + 4}" y="96" fill="#8a93a8" font-size="9">23</text>
+      <text x="296" y="46" fill="#8a93a8" font-size="9" text-anchor="end">50%</text>
+      <path d="${d}" fill="none" stroke="#ff8fab" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <circle cx="${X(m)}" cy="${Y(P(m))}" r="4" fill="#fff"/>`;
+  }
+
+  function add(k) {
+    let newest = -1;
+    for (let i = 0; i < k; i++) { people.push(Math.floor(Math.random() * 365)); newest = people.length - 1; }
+    $("simOut").textContent = "";
+    render(newest);
+  }
+  $("add1").addEventListener("click", () => add(1));
+  $("add10").addEventListener("click", () => add(10));
+  $("to23").addEventListener("click", () => { if (people.length > 23) people = people.slice(0, 23); add(23 - people.length); });
+  $("empty").addEventListener("click", () => { people = []; $("simOut").textContent = ""; render(); });
+  $("sim").addEventListener("click", () => {
+    const n = Math.max(2, people.length), ROOMS = 10000, seen = new Uint32Array(365);
+    let hits = 0, firstSum = 0;
+    for (let r = 1; r <= ROOMS; r++) {
+      let found = false;
+      for (let i = 0; i < n; i++) {
+        const d = (Math.random() * 365) | 0;
+        if (seen[d] === r) { found = true; break; }
+        seen[d] = r;
+      }
+      if (found) hits++;
+    }
+    // how many people until the first match, on average
+    for (let r = 1; r <= ROOMS; r++) {
+      let i = 0;
+      for (;;) { i++; const d = (Math.random() * 365) | 0; if (seen[d] === ROOMS + r) break; seen[d] = ROOMS + r; }
+      firstSum += i;
+    }
+    $("simOut").innerHTML = `Rooms of ${n} with a shared birthday: <b>${((hits / ROOMS) * 100).toFixed(1)}%</b> (maths says ${(P(n) * 100).toFixed(1)}%).<br>On average the first match arrives with person <b>#${(firstSum / ROOMS).toFixed(1)}</b>.`;
+  });
+  render();
+})();
+</script>
+</body>
+</html>

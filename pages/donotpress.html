@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Do Not Press · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff4d4d; overflow-x: hidden; }
+    #world {
+      position: relative; min-height: calc(100vh - 49px); overflow: hidden;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+      transition: transform 1.2s cubic-bezier(.3, 1.6, .5, 1), filter .6s;
+      transform-origin: 50% 40%;
+    }
+    #world.tilt { transform: rotate(-3deg); }
+    #world.invert { filter: invert(1) hue-rotate(180deg); }
+    #world.shake { animation: shake .09s linear infinite; }
+    #world.spin { animation: spin 7s linear infinite; }
+    #world.flip h1, #world.flip .caption { transform: scaleY(-1); }
+    @keyframes shake { 25% { transform: translate(4px, -3px) rotate(.5deg); } 75% { transform: translate(-4px, 3px) rotate(-.5deg); } }
+
+    .tape { position: absolute; left: -10%; right: -10%; height: 34px; background: repeating-linear-gradient(-45deg, #ffd166 0 26px, #111 26px 52px); opacity: .9; }
+    .tape.t1 { top: 9%; transform: rotate(-4deg); }
+    .tape.t2 { bottom: 10%; transform: rotate(3deg); }
+    .warn { position: absolute; font: 700 13px var(--mono); letter-spacing: .3em; color: #ffd166; opacity: .7; }
+
+    h1 { margin: 0; font-size: clamp(40px, 8vw, 92px); letter-spacing: -0.04em; text-align: center; line-height: 1; transition: transform .6s; }
+    h1 span { display: inline-block; transition: transform 1.3s cubic-bezier(.55, 0, 1, .45); }
+    .caption { min-height: 1.6em; font-size: 20px; color: var(--muted); text-align: center; transition: transform .6s; max-width: 90vw; }
+    .count { font-family: var(--mono); color: var(--muted); font-size: 13px; }
+
+    .big-red {
+      width: 220px; height: 220px; border-radius: 50%; border: 0; cursor: pointer; position: relative; z-index: 3;
+      background: radial-gradient(circle at 35% 30%, #ff8a8a, #e11d1d 45%, #7a0909 100%);
+      box-shadow: 0 14px 0 #4c0606, 0 26px 50px rgba(0,0,0,.6), inset 0 -8px 20px rgba(0,0,0,.35);
+      color: #fff; font: 800 22px var(--font); letter-spacing: .04em; text-shadow: 0 2px 0 #5c0000;
+      transition: transform .08s, box-shadow .08s, width .6s, height .6s, font-size .6s, left .25s, top .25s;
+    }
+    .big-red:active { transform: translateY(10px); box-shadow: 0 4px 0 #4c0606, 0 10px 20px rgba(0,0,0,.6), inset 0 -8px 20px rgba(0,0,0,.35); }
+    .big-red.runner { position: fixed; }
+    .big-red.tiny { width: 18px; height: 18px; font-size: 0; box-shadow: 0 3px 0 #4c0606; }
+    .big-red.huge { width: 140vmin; height: 140vmin; font-size: 60px; }
+    .decoy { position: absolute; z-index: 2; width: 70px; height: 70px; font-size: 10px; box-shadow: 0 6px 0 #4c0606; }
+
+    .dialog {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-2deg); z-index: 60;
+      background: #fffbe6; color: #222; border: 3px solid #222; border-radius: 6px; box-shadow: 10px 10px 0 #222;
+      width: min(380px, 90vw); font-family: "Comic Sans MS", "Segoe Print", cursive;
+    }
+    .dialog .bar { background: #ff4d4d; color: #fff; padding: 6px 12px; font-weight: 700; border-bottom: 3px solid #222; }
+    .dialog .body { padding: 18px; font-size: 16px; }
+    .dialog .row { display: flex; gap: 10px; justify-content: flex-end; padding: 0 18px 18px; }
+    .dialog button { border: 2px solid #222; background: #fff; padding: 6px 14px; font: inherit; cursor: pointer; border-radius: 4px; box-shadow: 3px 3px 0 #222; }
+
+    canvas#confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 40; }
+    .void { position: fixed; inset: 0; background: #000; z-index: 70; display: grid; place-items: center; text-align: center; opacity: 0; transition: opacity 1.5s; }
+    .void.show { opacity: 1; }
+    .void h2 { font-size: clamp(28px, 5vw, 54px); margin: 0 0 10px; }
+    .void p { color: #777; margin: 0 0 24px; opacity: 0; transition: opacity 1s 2.2s; }
+    .void.show p { opacity: 1; }
+    .void button { opacity: 0; transition: opacity 1s 3s; background: #fff; color: #000; border: 0; padding: 11px 24px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; }
+    .void.show button { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="world">
+    <div class="tape t1 fall"></div>
+    <div class="tape t2 fall"></div>
+    <div class="warn fall" style="left:8%;top:22%">CAUTION</div>
+    <div class="warn fall" style="right:9%;top:30%">DO NOT</div>
+    <div class="warn fall" style="left:12%;bottom:24%">SERIOUSLY</div>
+    <div class="warn fall" style="right:14%;bottom:20%">NO</div>
+    <h1 id="title" class="fall"></h1>
+    <div class="caption fall" id="caption">&nbsp;</div>
+    <button class="big-red" id="btn">PRESS</button>
+    <div class="count fall" id="count">pressed 0 times</div>
+  </div>
+  <canvas id="confetti"></canvas>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const world = $("world"), btn = $("btn"), cap = $("caption");
+  let presses = 0, ac = null;
+
+  const setTitle = (s) => ($("title").innerHTML = [...s].map((c) => `<span>${c === " " ? "&nbsp;" : c}</span>`).join(""));
+  setTitle("Do Not Press");
+
+  // ---------- sound ----------
+  function tone(f, dur = 0.15, type = "square", vol = 0.08, slide = 0) {
+    ac = ac || new AudioContext();
+    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+  }
+  const blip = () => tone(220 + presses * 40, 0.12);
+  const siren = () => { for (let i = 0; i < 6; i++) setTimeout(() => tone(i % 2 ? 660 : 880, 0.25, "sawtooth", 0.05), i * 250); };
+  const sad = () => [392, 370, 349, 330].forEach((f, i) => setTimeout(() => tone(f, i === 3 ? 1 : 0.35, "triangle", 0.12, i === 3 ? 0.8 : 0), i * 380));
+
+  // ---------- effects ----------
+  const GLYPHS = "#@%&*!?¿§¥ƒ∆";
+  function scramble(s) { return s.replace(/[a-z]/gi, () => GLYPHS[Math.floor(Math.random() * GLYPHS.length)]); }
+
+  function makeRunner(times) {
+    let left = times;
+    btn.classList.add("runner");
+    const jump = () => {
+      if (left-- <= 0) { btn.removeEventListener("pointerenter", jump); return; }
+      btn.style.left = `${10 + Math.random() * 70}vw`;
+      btn.style.top = `${15 + Math.random() * 60}vh`;
+      tone(1200, 0.06, "sine", 0.05, 1.8);
+    };
+    btn.addEventListener("pointerenter", jump);
+    jump(); left++;
+  }
+  function settle() { btn.classList.remove("runner"); btn.style.left = btn.style.top = ""; }
+
+  function decoys() {
+    for (let i = 0; i < 26; i++) {
+      const d = document.createElement("button");
+      d.className = "big-red decoy"; d.textContent = "PRESS";
+      d.style.left = `${4 + Math.random() * 88}%`; d.style.top = `${8 + Math.random() * 80}%`;
+      d.addEventListener("click", () => { tone(120, 0.2, "sawtooth", 0.06); d.textContent = "nope"; d.disabled = true; setTimeout(() => d.remove(), 400); });
+      world.appendChild(d);
+    }
+  }
+
+  function gravity() {
+    const floor = world.getBoundingClientRect().bottom;
+    document.querySelectorAll(".fall, #title span").forEach((e) => {
+      const r = e.getBoundingClientRect();
+      e.style.transition = `transform ${0.9 + Math.random() * 0.8}s cubic-bezier(.55,0,1,.45)`;
+      e.style.transform = `translateY(${floor - r.bottom - 4}px) rotate(${(Math.random() - 0.5) * 70}deg)`;
+    });
+    tone(300, 1.2, "sine", 0.1, 0.2);
+  }
+
+  function confetti() {
+    const cv = $("confetti"), ctx = cv.getContext("2d");
+    cv.width = innerWidth; cv.height = innerHeight;
+    const parts = Array.from({ length: 260 }, () => ({
+      x: innerWidth / 2, y: innerHeight / 2, vx: (Math.random() - 0.5) * 18, vy: -Math.random() * 18 - 4,
+      r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4, c: `hsl(${Math.random() * 360},90%,60%)`, s: 6 + Math.random() * 6,
+    }));
+    let n = 0;
+    (function f() {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      for (const p of parts) {
+        p.vy += 0.45; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.vx *= 0.99;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+      }
+      if (++n < 200) requestAnimationFrame(f); else ctx.clearRect(0, 0, cv.width, cv.height);
+    })();
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.18, "square", 0.06), i * 90));
+  }
+
+  function dialog(onDone) {
+    const d = document.createElement("div");
+    d.className = "dialog";
+    d.innerHTML = `<div class="bar">⚠ Error 418</div><div class="body">Too much pressing has been detected.<br><br>Please stop pressing the button.</div>
+      <div class="row"><button>OK</button><button>Also OK</button></div>`;
+    document.body.appendChild(d);
+    tone(160, 0.4, "square", 0.08);
+    d.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { d.remove(); onDone(); }));
+  }
+
+  function theEnd() {
+    sad();
+    const v = document.createElement("div");
+    v.className = "void";
+    v.innerHTML = `<div><h2>You broke it.</h2><p>All of it. The whole internet. (Not really.)</p><button>Put it back together</button></div>`;
+    document.body.appendChild(v);
+    requestAnimationFrame(() => requestAnimationFrame(() => v.classList.add("show")));
+    v.querySelector("button").addEventListener("click", () => location.reload());
+  }
+
+  // Each press makes things a little worse.
+  const STAGES = [
+    () => { cap.textContent = "Hey."; },
+    () => { cap.textContent = "It says do not press. Right there. In big letters."; },
+    () => { world.classList.add("tilt"); cap.textContent = "Now look, the page is crooked."; },
+    () => { cap.textContent = "Catch me first."; makeRunner(6); },
+    () => { settle(); world.classList.add("invert"); cap.textContent = "Everything is backwards now. Happy?"; },
+    () => { world.classList.add("flip"); setTitle(scramble("Do Not Press")); cap.textContent = scramble("You have scrambled the words."); },
+    () => {
+      cap.textContent = "Which one is real?"; decoys();
+      btn.classList.add("decoy"); // the real one hides among them
+      btn.style.left = `${4 + Math.random() * 88}%`; btn.style.top = `${8 + Math.random() * 80}%`;
+    },
+    () => {
+      btn.classList.remove("decoy"); btn.style.left = btn.style.top = "";
+      document.querySelectorAll(".decoy").forEach((d) => d.remove());
+      world.classList.remove("tilt"); world.classList.add("shake"); cap.textContent = "STOP. STOP. STOP."; siren(); },
+    () => { world.classList.remove("shake", "flip", "invert"); gravity(); cap.textContent = ""; },
+    () => { confetti(); },
+    () => { btn.classList.add("tiny"); },
+    () => { btn.classList.remove("tiny"); world.classList.add("spin"); },
+    () => { world.classList.remove("spin"); btn.disabled = true; dialog(() => { btn.disabled = false; }); },
+    () => { btn.classList.add("huge"); btn.textContent = "FINE. PRESS IT."; },
+    () => { btn.style.visibility = "hidden"; theEnd(); },
+  ];
+
+  btn.addEventListener("click", () => {
+    if (presses >= STAGES.length) return;
+    STAGES[presses]();
+    presses++;
+    if (presses < STAGES.length) blip();
+    $("count").textContent = presses > 8 ? `pressed ${-presses} times` : `pressed ${presses} time${presses === 1 ? "" : "s"}`;
+  });
+})();
+</script>
+</body>
+</html>

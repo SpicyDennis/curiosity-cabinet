@@ -5,6 +5,46 @@
 
 window.PAGES = [
   {
+    slug: "donotpress",
+    title: "Do Not Press",
+    blurb: "A big red button. Please do not press it.",
+    tags: ["crazy", "game", "sound"],
+    added: "2026-12-10",
+    accent: "#ff4d4d",
+  },
+  {
+    slug: "slingshot",
+    title: "Slingshot",
+    blurb: "Fling a probe past planets and let gravity bend it home. Six systems.",
+    tags: ["game", "physics", "space"],
+    added: "2026-12-10",
+    accent: "#6be3a5",
+  },
+  {
+    slug: "orbits",
+    title: "Orbit Sequencer",
+    blurb: "Rings of notes spin past a line and play themselves. Add drift and they slide apart.",
+    tags: ["sound", "music", "interactive"],
+    added: "2026-12-10",
+    accent: "#7cc4ff",
+  },
+  {
+    slug: "attractors",
+    title: "Strange Attractors",
+    blurb: "Two lines of maths, forty million hops, one glowing picture. Drag to bend it.",
+    tags: ["art", "math", "chaos"],
+    added: "2026-12-10",
+    accent: "#ff9f5a",
+  },
+  {
+    slug: "birthday",
+    title: "The Birthday Room",
+    blurb: "How many people before two share a birthday? Fewer than you think.",
+    tags: ["math", "probability", "interactive"],
+    added: "2026-12-10",
+    accent: "#ff8fab",
+  },
+  {
     slug: "deeptime",
     title: "Earth in a Year",
     blurb: "4.54 billion years squeezed into one calendar. Scroll to midnight.",

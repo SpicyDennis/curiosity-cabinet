@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slingshot · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #6be3a5; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 480px; background: #04050a; overflow: hidden; }
+    canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+    .hud { position: absolute; left: 20px; top: 16px; display: flex; gap: 22px; align-items: baseline; pointer-events: none; }
+    .hud h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+    .hud span { color: var(--muted); font-size: 13px; }
+    .hud b { font-family: var(--mono); color: var(--text); font-weight: 400; }
+    .msg { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); color: var(--muted); font-size: 14px; pointer-events: none; text-align: center; }
+    .over {
+      position: absolute; inset: 0; display: none; place-items: center; background: rgba(4, 5, 10, .7); backdrop-filter: blur(3px);
+    }
+    .over.show { display: grid; }
+    .over .box { text-align: center; }
+    .over h2 { font-size: 42px; margin: 0; letter-spacing: -0.02em; }
+    .over p { color: var(--muted); margin: 6px 0 20px; }
+    .over .stars { font-size: 34px; letter-spacing: 6px; color: #ffd166; }
+    .over button {
+      background: var(--accent); color: #062014; border: 0; border-radius: 999px; padding: 11px 24px;
+      font: inherit; font-weight: 600; cursor: pointer;
+    }
+    .corner { position: absolute; right: 18px; top: 14px; display: flex; gap: 8px; }
+    .corner button { background: rgba(20, 24, 33, .7); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <section class="stage" id="stage">
+    <canvas id="game"></canvas>
+    <div class="hud"><h1>Slingshot</h1><span>Level <b id="lvl">1</b>/<b id="lvls">6</b></span><span>Shots <b id="shots">0</b></span></div>
+    <div class="corner"><button id="restartLvl">Restart level</button></div>
+    <div class="msg" id="msg">Pull back from the probe and let go. Gravity does the rest.</div>
+    <div class="over" id="over"><div class="box">
+      <div class="stars" id="stars"></div>
+      <h2 id="overTitle">Arrived</h2>
+      <p id="overText"></p>
+      <button id="overBtn">Next level</button>
+    </div></div>
+  </section>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $("game"), ctx = cv.getContext("2d");
+  const VW = 1600, VH = 900, DT = 1 / 240, MAXV = 900;
+  // Planets: x, y, r, hue. Moons orbit a planet: {orbit: planetIndex, dist, period, phase}.
+  const LEVELS = [
+    { start: [160, 720], goal: [1440, 720, 48], planets: [[800, 520, 95, 200]] },
+    { start: [140, 450], goal: [1460, 450, 44], planets: [[600, 300, 75, 30], [1000, 620, 85, 280]] },
+    { start: [150, 450], goal: [1420, 450, 40], planets: [[1080, 450, 130, 340]] },
+    { start: [180, 790], goal: [180, 130, 44], planets: [[820, 460, 110, 160]] },
+    { start: [150, 720], goal: [1450, 190, 42], planets: [[800, 460, 80, 50]], moons: [{ orbit: 0, dist: 240, r: 32, period: 5, phase: 0, hue: 220 }] },
+    { start: [140, 450], goal: [1470, 450, 46], planets: [[500, 450, 50, 120], [820, 240, 60, 0], [820, 670, 60, 260], [1160, 450, 68, 180]] },
+  ];
+  const stars = Array.from({ length: 240 }, () => [Math.random() * VW, Math.random() * VH, Math.random()]);
+
+  let launchT = 0, L = 0, level, shots = 0, totalShots = 0, probe = null, trail = [], fails = [], aim = null, t = 0, state = "aim";
+  let W = 0, H = 0, scale = 1, ox = 0, oy = 0, dpr = 1;
+
+  function bodies(time) {
+    const list = level.planets.map(([x, y, r, hue]) => ({ x, y, r, hue }));
+    (level.moons || []).forEach((m) => {
+      const c = list[m.orbit], a = m.phase + (time / m.period) * Math.PI * 2;
+      list.push({ x: c.x + Math.cos(a) * m.dist, y: c.y + Math.sin(a) * m.dist, r: m.r, hue: m.hue });
+    });
+    return list;
+  }
+  const GM = (r) => 2.6 * r * r * r; // denser bigger worlds pull harder
+
+  function stepProbe(s, time) {
+    let ax = 0, ay = 0;
+    for (const b of bodies(time)) {
+      const dx = b.x - s.x, dy = b.y - s.y, d2 = dx * dx + dy * dy, d = Math.sqrt(d2);
+      if (d < b.r + 6) return "crash";
+      const a = GM(b.r) / d2;
+      ax += (a * dx) / d; ay += (a * dy) / d;
+    }
+    s.vx += ax * DT; s.vy += ay * DT; s.x += s.vx * DT; s.y += s.vy * DT;
+    const [gx, gy, gr] = level.goal;
+    if (Math.hypot(s.x - gx, s.y - gy) < gr) return "goal";
+    if (s.x < -500 || s.x > VW + 500 || s.y < -500 || s.y > VH + 500) return "lost";
+    return null;
+  }
+
+  function loadLevel(i) {
+    L = i; level = LEVELS[i]; shots = 0; fails = []; trail = []; probe = null; state = "aim"; t = 0;
+    $("lvl").textContent = i + 1; $("lvls").textContent = LEVELS.length; $("shots").textContent = 0;
+    $("over").classList.remove("show");
+  }
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
+    scale = Math.min(W / VW, H / VH); ox = (W - VW * scale) / 2; oy = (H - VH * scale) / 2;
+  }
+  const toWorld = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [((e.clientX - r.left) * dpr - ox) / scale, ((e.clientY - r.top) * dpr - oy) / scale];
+  };
+  function launchVel() {
+    const [sx, sy] = level.start;
+    let vx = (sx - aim[0]) * 3.2, vy = (sy - aim[1]) * 3.2;
+    const v = Math.hypot(vx, vy);
+    if (v > MAXV) { vx *= MAXV / v; vy *= MAXV / v; }
+    return [vx, vy];
+  }
+
+  cv.addEventListener("pointerdown", (e) => {
+    if (state !== "aim") return;
+    aim = toWorld(e); cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", (e) => { if (aim) aim = toWorld(e); });
+  cv.addEventListener("pointerup", () => {
+    if (!aim) return;
+    const [vx, vy] = launchVel();
+    aim = null;
+    if (Math.hypot(vx, vy) < 40) return;
+    probe = { x: level.start[0], y: level.start[1], vx, vy };
+    trail = []; launchT = t; state = "fly"; shots++; totalShots++;
+    $("shots").textContent = shots; $("msg").textContent = "";
+  });
+
+  function finish(result) {
+    if (result === "goal") {
+      state = "won";
+      const s = shots <= 1 ? 3 : shots <= 3 ? 2 : 1;
+      $("stars").textContent = "★".repeat(s) + "☆".repeat(3 - s);
+      const last = L === LEVELS.length - 1;
+      $("overTitle").textContent = last ? "Grand tour complete" : "Arrived";
+      $("overText").textContent = last ? `${totalShots} shots across ${LEVELS.length} systems.` : `${shots} shot${shots > 1 ? "s" : ""}.`;
+      $("overBtn").textContent = last ? "Fly again" : "Next level";
+      $("over").classList.add("show");
+    } else {
+      fails.push(trail.slice()); if (fails.length > 4) fails.shift();
+      $("msg").textContent = result === "crash" ? "Crashed. Try again." : "Lost to deep space. Try again.";
+      state = "aim"; probe = null;
+    }
+  }
+  $("overBtn").addEventListener("click", () => {
+    if (L === LEVELS.length - 1) { totalShots = 0; loadLevel(0); } else loadLevel(L + 1);
+  });
+  $("restartLvl").addEventListener("click", () => loadLevel(L));
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (state === "fly") {
+      for (let i = 0; i < dt / DT; i++) {
+        t += DT;
+        const r = stepProbe(probe, t);
+        if (i % 4 === 0) trail.push([probe.x, probe.y]);
+        if (r) { finish(r); break; }
+      }
+      if (state === "fly" && t - launchT > 20) finish("lost");
+    } else t += dt;
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#04050a"; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(scale, 0, 0, scale, ox, oy);
+    for (const [x, y, b] of stars) { ctx.fillStyle = `rgba(255,255,255,${0.15 + b * 0.5})`; ctx.fillRect(x, y, 1.4 + b, 1.4 + b); }
+
+    // goal portal
+    const [gx, gy, gr] = level.goal, pulse = 1 + Math.sin(performance.now() / 300) * 0.06;
+    for (let i = 3; i >= 1; i--) {
+      ctx.strokeStyle = `rgba(107,227,165,${0.25 * i})`; ctx.lineWidth = 2 + i;
+      ctx.beginPath(); ctx.arc(gx, gy, gr * pulse * (0.45 + i * 0.2), 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // bodies
+    for (const b of bodies(t)) {
+      const g = ctx.createRadialGradient(b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.1, b.x, b.y, b.r);
+      g.addColorStop(0, `hsl(${b.hue}, 70%, 68%)`); g.addColorStop(1, `hsl(${b.hue}, 60%, 18%)`);
+      ctx.shadowColor = `hsl(${b.hue}, 80%, 50%)`; ctx.shadowBlur = 40;
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    (level.moons || []).forEach((m) => {
+      const c = level.planets[m.orbit];
+      ctx.strokeStyle = "rgba(255,255,255,.06)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(c[0], c[1], m.dist, 0, Math.PI * 2); ctx.stroke();
+    });
+
+    // old failed paths
+    fails.forEach((f, i) => path(f, `rgba(255,107,157,${0.12 + i * 0.05})`, 1.5));
+    path(trail, "rgba(124,196,255,.8)", 2);
+
+    // aim preview: the first second of the flight
+    const [sx, sy] = level.start;
+    if (aim) {
+      const [vx, vy] = launchVel(), s = { x: sx, y: sy, vx, vy }, pts = [];
+      for (let i = 0; i < 240; i++) { if (stepProbe(s, t + i * DT)) break; if (i % 12 === 0) pts.push([s.x, s.y]); }
+      ctx.fillStyle = "rgba(255,255,255,.6)";
+      pts.forEach(([x, y], i) => { ctx.globalAlpha = 1 - i / pts.length; ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); });
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "rgba(255,209,102,.6)"; ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(aim[0], aim[1]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // launch pad + probe
+    ctx.strokeStyle = "rgba(255,209,102,.4)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, 16, 0, Math.PI * 2); ctx.stroke();
+    const p = probe || { x: sx, y: sy };
+    ctx.shadowColor = "#ffd166"; ctx.shadowBlur = 20; ctx.fillStyle = "#fff4d6";
+    ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+  }
+  function path(pts, color, w) {
+    if (pts.length < 2) return;
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const [x, y] of pts) ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+
+  window.addEventListener("resize", resize);
+  resize();
+  loadLevel(0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

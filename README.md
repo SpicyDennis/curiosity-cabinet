@@ -50,6 +50,11 @@ You can also publish one from the repo's **Releases** page, or re-run the deploy
 
 ## Exhibits
 
+- **Do Not Press** (`pages/donotpress.html`) — a big red button; every press breaks the page a little more, with sound, until the end.
+- **Slingshot** (`pages/slingshot.html`) — gravity-assist game: pull back to launch a probe past planets (and a moving moon) into the portal, six levels.
+- **Orbit Sequencer** (`pages/orbits.html`) — generative music: beads on spinning rings play when they cross the top line; drift makes the rings phase apart.
+- **Strange Attractors** (`pages/attractors.html`) — de Jong attractors rendered from tens of millions of points; presets, random, palettes, drag to bend, save as PNG.
+- **The Birthday Room** (`pages/birthday.html`) — the birthday paradox on a 365-day ring, with the probability curve and a 10,000-room simulation.
 - **Earth in a Year** (`pages/deeptime.html`) — scroll story mapping Earth's history onto one calendar year, with a live clock.
 - **256 Little Universes** (`pages/rules.html`) — elementary cellular automata on a paper-and-ink sheet; click the rule tiles to rewrite the rule (`?rule=30` to link one).
 - **The Oracle** (`pages/oracle.html`) — press F/J randomly while a pattern-matching predictor guesses each press before you make it.

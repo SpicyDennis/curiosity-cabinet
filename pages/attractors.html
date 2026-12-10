@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Strange Attractors · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff9f5a; background: #000; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; background: #000; }
+    canvas#art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#art:active { cursor: grabbing; }
+    .title { position: absolute; left: 26px; bottom: 24px; pointer-events: none; }
+    .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
+    .title .eq { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.7; }
+    .title .eq b { color: var(--accent); font-weight: 400; }
+    .tools {
+      position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+    }
+    .tools .group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .tools button {
+      background: rgba(20, 24, 33, .7); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .tools .sw { width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+    .hint { position: absolute; right: 22px; bottom: 24px; color: var(--muted); font-size: 12px; pointer-events: none; text-align: right; }
+    .progress { position: absolute; left: 0; top: 0; height: 2px; background: var(--accent); opacity: .7; transition: opacity .6s; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="art"></canvas>
+    <div class="progress" id="prog"></div>
+    <div class="title">
+      <h1>Strange Attractors</h1>
+      <div class="eq">x ← sin(<b id="pa">a</b>·y) − cos(<b id="pb">b</b>·x)<br>y ← sin(<b id="pc">c</b>·x) − cos(<b id="pd">d</b>·y)</div>
+    </div>
+    <div class="tools">
+      <div class="group" id="presets"></div>
+      <div class="group">
+        <button id="rand">Random</button>
+        <button id="save">Save PNG</button>
+      </div>
+      <div class="group" id="palettes"></div>
+    </div>
+    <div class="hint">Drag to bend a and b.<br>One point, millions of hops.</div>
+  </section>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $("art"), ctx = cv.getContext("2d");
+  const PRESETS = [
+    [-2.24, 0.43, -0.65, -2.43], [2.01, -2.53, 1.61, -0.33], [-2.7, -0.09, -0.86, -2.2],
+    [-0.827, -1.637, 1.659, -0.943], [1.4, -2.3, 2.4, -2.1], [-2.0, -2.0, -1.2, 2.0],
+  ];
+  const PALETTES = {
+    Ember: [[0, 0, 0], [70, 8, 30], [200, 50, 40], [255, 160, 70], [255, 245, 220]],
+    Ice: [[0, 0, 0], [10, 25, 70], [40, 110, 200], [140, 220, 255], [250, 255, 255]],
+    Aurora: [[0, 0, 0], [20, 10, 60], [110, 40, 160], [40, 200, 170], [230, 255, 200]],
+    Bone: [[0, 0, 0], [40, 38, 34], [120, 115, 105], [215, 208, 192], [255, 253, 248]],
+  };
+  const SWATCH = { Ember: "#ff9f5a", Ice: "#8cdcff", Aurora: "#3fd3b0", Bone: "#e0d8c4" };
+  const MAXPTS = 40e6, PERFRAME = 250000;
+
+  let W = 0, H = 0, hist = null, img = null, maxC = 1, pts = 0, x = 0.1, y = 0.1;
+  let p = PRESETS[0].slice(), lut = null, palName = "Ember", dragging = false, dirty = true;
+
+  function buildLut() {
+    const stops = PALETTES[palName]; lut = new Uint32Array(1024);
+    for (let i = 0; i < 1024; i++) {
+      const t = (i / 1023) * (stops.length - 1), j = Math.min(stops.length - 2, Math.floor(t)), f = t - j;
+      const c = stops[j].map((v, q) => Math.round(v + (stops[j + 1][q] - v) * f));
+      lut[i] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
+    }
+  }
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr);
+    H = cv.height = Math.round(cv.clientHeight * dpr);
+    img = ctx.createImageData(W, H);
+    restart();
+  }
+
+  function restart() {
+    hist = new Float32Array(W * H); maxC = 1; pts = 0; x = 0.1; y = 0.1;
+    ["a", "b", "c", "d"].forEach((k, i) => ($("p" + k).textContent = p[i].toFixed(3)));
+    document.querySelectorAll("#presets button").forEach((b, i) => b.classList.toggle("on", PRESETS[i].every((v, j) => v === p[j])));
+    dirty = true;
+  }
+
+  function iterate(n) {
+    const [a, b, c, d] = p, S = Math.min(W, H) * 0.235, ox = W / 2, oy = H / 2;
+    for (let i = 0; i < n; i++) {
+      const nx = Math.sin(a * y) - Math.cos(b * x);
+      y = Math.sin(c * x) - Math.cos(d * y); x = nx;
+      const px = (ox + x * S) | 0, py = (oy + y * S) | 0;
+      const o = py * W + px;
+      const v = ++hist[o];
+      if (v > maxC) maxC = v;
+    }
+    pts += n;
+  }
+
+  function render() {
+    const buf = new Uint32Array(img.data.buffer), L = Math.log(1 + maxC);
+    for (let i = 0; i < hist.length; i++) {
+      const h = hist[i];
+      buf[i] = h ? lut[Math.min(1023, (Math.pow(Math.log(1 + h) / L, 0.8) * 1023) | 0)] : 0xff000000;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function frame() {
+    if (pts < MAXPTS) {
+      iterate(dragging ? 120000 : PERFRAME);
+      render();
+      $("prog").style.width = `${(pts / MAXPTS) * 100}%`;
+      $("prog").style.opacity = 0.7;
+    } else if (dirty) { render(); dirty = false; $("prog").style.opacity = 0; }
+    requestAnimationFrame(frame);
+  }
+
+  // A random set of numbers usually makes a dull loop or a few dots; keep rolling until it spreads out.
+  function goodRandom() {
+    for (let tries = 0; tries < 400; tries++) {
+      const q = Array.from({ length: 4 }, () => +(Math.random() * 6 - 3).toFixed(3));
+      let a = 0.1, b = 0.1; const seen = new Set();
+      for (let i = 0; i < 20000; i++) {
+        const nx = Math.sin(q[0] * b) - Math.cos(q[1] * a);
+        b = Math.sin(q[2] * a) - Math.cos(q[3] * b); a = nx;
+        if (i > 100) seen.add(((a + 2) * 20 | 0) * 100 + ((b + 2) * 20 | 0));
+      }
+      if (seen.size > 1500) return q;
+    }
+    return PRESETS[(Math.random() * PRESETS.length) | 0].slice();
+  }
+
+  $("presets").innerHTML = PRESETS.map((_, i) => `<button>${i + 1}</button>`).join("");
+  $("presets").addEventListener("click", (e) => {
+    const i = [...$("presets").children].indexOf(e.target);
+    if (i >= 0) { p = PRESETS[i].slice(); restart(); }
+  });
+  $("palettes").innerHTML = Object.keys(PALETTES).map((n) => `<button class="sw" title="${n}" data-n="${n}" style="background:${SWATCH[n]}"></button>`).join("");
+  $("palettes").addEventListener("click", (e) => {
+    const n = e.target.dataset.n; if (!n) return;
+    palName = n; buildLut(); dirty = true;
+    document.body.style.setProperty("--accent", SWATCH[n]);
+  });
+  $("rand").addEventListener("click", () => { p = goodRandom(); restart(); });
+  $("save").addEventListener("click", () => {
+    cv.toBlob((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = `attractor_${p.join("_")}.png`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+  });
+
+  let start = null;
+  cv.addEventListener("pointerdown", (e) => { dragging = true; start = { x: e.clientX, y: e.clientY, a: p[0], b: p[1] }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    p[0] = +(start.a + (e.clientX - start.x) * 0.004).toFixed(3);
+    p[1] = +(start.b + (e.clientY - start.y) * 0.004).toFixed(3);
+    restart();
+  });
+  cv.addEventListener("pointerup", () => (dragging = false));
+
+  buildLut();
+  window.addEventListener("resize", resize);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
