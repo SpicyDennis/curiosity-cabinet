@@ -86,7 +86,7 @@
     if (h) h.innerHTML = `<div class="eyebrow">Curiosity Cabinet</div><h1><span class="wing-name">${w.name}</span></h1><p>${w.line}</p>`;
   }
 
-  const EXPORT_LABEL = { png: "PNG", svg: "SVG", wav: "WAV", txt: "TXT", html: "HTML" };
+  const EXPORT_LABEL = { png: "PNG", svg: "SVG", wav: "WAV", txt: "TXT", html: "HTML", webm: "Video" };
   function card(p, showWing) {
     const w = wingOf(p.wing);
     const exp = (p.exports || []).map((x) => `<span class="fmt">${EXPORT_LABEL[x] || x}</span>`).join("");

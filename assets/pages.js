@@ -113,6 +113,16 @@ window.PAGES = [
     accent: "#39ff88",
   },
   {
+    slug: "shaders",
+    wing: "studio",
+    exports: ["png", "webm"],
+    title: "Pixel Alchemy",
+    blurb: "Build glowing shaders with knobs, not code: 17 patterns, mirrors, feedback, 3D, your camera.",
+    tags: ["art", "make", "interactive"],
+    added: "2026-12-10",
+    accent: "#c77dff",
+  },
+  {
     slug: "reaction",
     wing: "lab",
     title: "Turing Patterns",

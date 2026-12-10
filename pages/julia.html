@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #b48cff; background: #000; }
     .stage { display: grid; grid-template-columns: 1fr 1fr; height: calc(100vh - 49px); min-height: 520px; gap: 2px; background: #11131b; }
@@ -50,23 +51,26 @@
 (() => {
   const FS = `
     precision highp float;
-    uniform vec2 res, center, c; uniform float scale, iters, julia, aa, shift;
+    uniform vec2 res, center, c; uniform float scale, iters, julia, aa, shift, power, density, glow, bail;
+    uniform vec3 inside;
     uniform vec3 pa, pb, pc, pd;
     vec3 shade(vec2 p){
       vec2 z = julia > .5 ? p : vec2(0.), k = julia > .5 ? c : p;
       float n = 0., m2 = 0.;
       for (int i = 0; i < 2000; i++) {
         if (float(i) >= iters) break;
-        z = vec2(z.x*z.x - z.y*z.y, 2.*z.x*z.y) + k;
+        vec2 w = z;
+        for (int q = 1; q < 8; q++) { if (float(q) >= power) break; w = vec2(w.x*z.x - w.y*z.y, w.x*z.y + w.y*z.x); }
+        z = w + k;
         m2 = dot(z, z);
-        if (m2 > 1024.) break;
+        if (m2 > bail) break;
         n += 1.;
       }
-      if (n >= iters) return vec3(.01, .01, .03);
-      float sn = n - log2(log2(m2)) + 4.;
-      float t = sqrt(sn) * .22 + shift;
+      if (n >= iters) return inside;
+      float sn = n - log2(log2(m2)) / log2(power) + 4.;
+      float t = sqrt(sn) * .22 * density + shift;
       vec3 col = pa + pb * cos(6.28318 * (pc * t + pd));
-      return col * (1. - exp(-sn * .25));
+      return col * (1. - exp(-sn * .25 * glow));
     }
     void main(){
       vec3 col = vec3(0.);
@@ -86,6 +90,8 @@
     Candy: [[.8, .5, .4], [.2, .4, .2], [2, 1, 1], [0, .25, .25]],
   };
   let pal = "Electric", shift = 0;
+  // Everything the Settings drawer can change.
+  const K = { power: 2, iters: 1, density: 1, glow: 1, bail: 1024, inside: [0.01, 0.01, 0.03], smooth: true, tourSpeed: 1, tourR: 1.02, cycle: 1 };
 
   function renderer(canvas, julia) {
     const gl = canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: true });
@@ -110,8 +116,10 @@
         gl.viewport(0, 0, w, h);
         gl.uniform2f(U("res"), w, h); gl.uniform2f(U("center"), view.cx, view.cy); gl.uniform1f(U("scale"), view.scale);
         gl.uniform2f(U("c"), c[0], c[1]); gl.uniform1f(U("julia"), julia ? 1 : 0); gl.uniform1f(U("shift"), shift);
-        gl.uniform1f(U("iters"), Math.min(2000, 160 + 90 * Math.max(0, Math.log2(3 / view.scale))));
-        gl.uniform1f(U("aa"), moving ? 1 : 2);
+        gl.uniform1f(U("iters"), Math.min(2000, (160 + 90 * Math.max(0, Math.log2(3 / view.scale))) * K.iters));
+        gl.uniform1f(U("aa"), moving || !K.smooth ? 1 : 2);
+        gl.uniform1f(U("power"), K.power); gl.uniform1f(U("density"), K.density); gl.uniform1f(U("glow"), K.glow);
+        gl.uniform1f(U("bail"), K.bail); gl.uniform3fv(U("inside"), K.inside);
         const P = PALS[pal]; ["pa", "pb", "pc", "pd"].forEach((n, i) => gl.uniform3fv(U(n), P[i]));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
@@ -169,22 +177,42 @@
     pal = e.target.textContent; [...pals.children].forEach((b) => b.id || b.classList.toggle("on", b === e.target)); M.view.dirty = J.view.dirty = true;
   });
 
+  const redraw = () => { M.view.dirty = J.view.dirty = true; };
+  const tw = Tweaks.make(document.getElementById("jpane"), { top: 70 });
+  tw.section("The rule");
+  tw.choice({ label: "z becomes zⁿ + c, with n =", options: [2, 3, 4, 5, 6], value: 2, onPick: (v) => { K.power = +v; redraw(); } });
+  tw.slider({ label: "Detail (iterations)", min: 0.25, max: 6, step: 0.05, value: K.iters, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => { K.iters = v; redraw(); } });
+  tw.slider({ label: "Escape radius", min: 2, max: 64, step: 1, value: 32, onInput: (v) => { K.bail = v * v; redraw(); } });
+  tw.section("Pick c by hand");
+  const cx = tw.slider({ label: "c, real part", min: -2, max: 1, step: 0.0005, value: c[0], fmt: (v) => v.toFixed(4), onInput: (v) => { c[0] = v; locked = true; stopTour(); J.view.dirty = true; } });
+  const cy = tw.slider({ label: "c, imaginary part", min: -1.5, max: 1.5, step: 0.0005, value: c[1], fmt: (v) => v.toFixed(4), onInput: (v) => { c[1] = v; locked = true; stopTour(); J.view.dirty = true; } });
+  tw.section("Colour");
+  tw.slider({ label: "Colour bands", min: 0.2, max: 5, step: 0.05, value: K.density, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => { K.density = v; redraw(); } });
+  tw.slider({ label: "Colour shift", min: 0, max: 1, step: 0.005, value: 0, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => { shift = v; redraw(); } });
+  tw.slider({ label: "Glow", min: 0.1, max: 4, step: 0.05, value: K.glow, fmt: (v) => v.toFixed(2), onInput: (v) => { K.glow = v; redraw(); } });
+  tw.slider({ label: "Cycle speed", min: 0.1, max: 6, step: 0.1, value: K.cycle, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.cycle = v) });
+  tw.color({ label: "Inside colour", value: "#030308", onPick: (h) => { const n = parseInt(h.slice(1), 16); K.inside = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; redraw(); } });
+  tw.toggle({ label: "Smooth edges when still", value: K.smooth, onToggle: (v) => { K.smooth = v; redraw(); } });
+  tw.section("Walk the edge");
+  tw.slider({ label: "Walking speed", min: 0.1, max: 5, step: 0.1, value: K.tourSpeed, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.tourSpeed = v) });
+  tw.slider({ label: "Distance from the rim", min: 0.9, max: 1.15, step: 0.002, value: K.tourR, fmt: (v) => v.toFixed(3), onInput: (v) => (K.tourR = v) });
+
   let prevC = "";
   function frame() {
     const now = performance.now();
     if (tour !== null) {
       // Just outside the main cardioid's rim, where the Julia sets are the most ornate.
-      tour += 0.0025; const th = tour, r = 1.02;
+      tour += 0.0025 * K.tourSpeed; const th = tour, r = K.tourR;
       c = [r * (Math.cos(th) / 2 - Math.cos(2 * th) / 4), r * (Math.sin(th) / 2 - Math.sin(2 * th) / 4)];
       J.view.dirty = true; lastMove = now;
     }
-    if (cycling) { shift += 0.004; M.view.dirty = J.view.dirty = true; lastMove = now; }
+    if (cycling) { shift += 0.004 * K.cycle; M.view.dirty = J.view.dirty = true; lastMove = now; }
     const moving = now - lastMove < 250;
     for (const R of [M, J]) if (R.view.dirty || (!moving && R.view.still === 1)) { R.draw(c, moving); R.view.still = moving ? 1 : 2; R.view.dirty = false; }
     const [sx, sy] = M.toScreen(c[0], c[1]);
     marker.style.left = sx + "px"; marker.style.top = sy + "px"; marker.classList.toggle("locked", locked);
     const label = `c = ${c[0].toFixed(4)} ${c[1] < 0 ? "−" : "+"} ${Math.abs(c[1]).toFixed(4)}i`;
-    if (label !== prevC) { document.getElementById("cval").textContent = label; prevC = label; }
+    if (label !== prevC) { document.getElementById("cval").textContent = label; prevC = label; if (!document.activeElement || document.activeElement.type !== "range") { cx.set(c[0]); cy.set(c[1]); } }
     requestAnimationFrame(frame);
   }
   window.addEventListener("resize", () => { M.view.dirty = J.view.dirty = true; });

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ffd166; background: #040408; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
@@ -53,7 +54,10 @@
   const KINDS = ["Lateral", "Rotary", "Wild"];
   let ink = "Spectrum", kind = "Lateral", auto = true;
   let W = 0, H = 0, dpr = 1, P = null, t = 0, prev = null, done = false, doneAt = 0;
-  const DT = 0.015, TMAX = 520, STEPS = 150;
+  const DT = 0.015;
+  let TMAX = 520, STEPS = 150;
+  // The pendulums you can set by hand, and how the pen draws.
+  const K = { a: 2, b: 3, detune: 0.006, damp: 0.004, rot: 0, phase: 0.5, width: 0.9, glow: 1, ink: 0.65 };
 
   const pick = (a) => a[(Math.random() * a.length) | 0];
   function design() {
@@ -76,8 +80,17 @@
     const S = Math.min(W, H) * 0.42 / 1.2;
     return [W / 2 + x * S, H / 2 + y * S];
   }
-  function start() {
-    P = design(); t = 0; prev = pos(0); done = false;
+  // A drawing from the Settings sliders instead of the dice.
+  function handmade() {
+    const base = 2.2, { a, b, detune: dt, damp } = K;
+    return {
+      f: [base * a, base * b + dt, base * b, base * a + dt], p: [0, K.phase * Math.PI, Math.PI / 2, K.phase * Math.PI + Math.PI / 2],
+      d: [damp, damp * 1.2, damp, damp * 1.2], amp: [0.8, 0.3, 0.8, 0.3], rot: K.rot, ratio: [a, b], base,
+    };
+  }
+  function start(custom) {
+    P = custom === true ? handmade() : design(); t = 0;
+    if (custom !== true && typeof syncSliders === "function") syncSliders(); prev = pos(0); done = false;
     ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#040408"; ctx.fillRect(0, 0, W, H);
     $("params").innerHTML = `x: <b>${P.f[0].toFixed(3)}</b> · <b>${P.f[1].toFixed(3)}</b> &nbsp; y: <b>${P.f[2].toFixed(3)}</b> · <b>${P.f[3].toFixed(3)}</b>` +
       `<br>ratio ≈ ${P.ratio[0]}:${P.ratio[1]} · damping ${P.d.map((v) => v.toFixed(4)).join(" ")}${P.rot ? ` · paper turns ${P.rot.toFixed(3)}` : ""}`;
@@ -94,8 +107,8 @@
       for (let i = 0; i < STEPS; i++) { t += DT; pts.push(pos(t)); }
       const u = t / TMAX, col = INKS[ink](u);
       ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.strokeStyle = col; ctx.globalAlpha = 0.05; ctx.lineWidth = 6 * dpr; ctx.stroke();
-      ctx.globalAlpha = 0.65 * (1 - u * 0.5); ctx.lineWidth = 0.9 * dpr; ctx.stroke();
+      ctx.strokeStyle = col; ctx.globalAlpha = 0.05 * K.glow; ctx.lineWidth = 6 * dpr * Math.max(1, K.width); ctx.stroke();
+      ctx.globalAlpha = K.ink * (1 - u * 0.5); ctx.lineWidth = K.width * dpr; ctx.stroke();
       ctx.globalAlpha = 1;
       prev = pts[pts.length - 1];
       if (t > TMAX) { done = true; doneAt = performance.now(); }
@@ -116,7 +129,7 @@
       o.connect(g).connect(master); o.start(now); o.stop(now + 6.1);
     });
   };
-  $("new").onclick = start;
+  $("new").onclick = () => start();
   $("auto").onclick = (e) => { auto = !auto; e.target.classList.toggle("on", auto); };
   $("save").onclick = () => cv.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "harmonograph.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
   $("kinds").innerHTML = KINDS.map((k) => `<button class="${k === kind ? "on" : ""}">${k}</button>`).join("");
@@ -127,6 +140,28 @@
     [...$("inks").children].forEach((b) => b.classList.toggle("on", b === e.target));
     document.body.style.setProperty("--accent", INKS[ink](0.3));
   });
+
+  const tw = Tweaks.make(document.querySelector(".stage"));
+  const draw = () => start(true);
+  tw.section("Build your own");
+  tw.note("Move a slider and the pen starts again with your pendulums.");
+  const sA = tw.slider({ label: "Left–right swings", min: 1, max: 9, step: 1, value: K.a, fmt: (v) => v + "×", onChange: (v) => { K.a = v; draw(); } });
+  const sB = tw.slider({ label: "Up–down swings", min: 1, max: 9, step: 1, value: K.b, fmt: (v) => v + "×", onChange: (v) => { K.b = v; draw(); } });
+  const sDt = tw.slider({ label: "Out of tune", min: 0, max: 0.08, step: 0.001, value: K.detune, fmt: (v) => v.toFixed(3), onChange: (v) => { K.detune = v; draw(); } });
+  tw.slider({ label: "Phase", min: 0, max: 2, step: 0.01, value: K.phase, fmt: (v) => Math.round(v * 180) + "°", onChange: (v) => { K.phase = v; draw(); } });
+  const sD = tw.slider({ label: "Friction", min: 0.0005, max: 0.02, step: 0.0005, value: K.damp, fmt: (v) => v.toFixed(4), onChange: (v) => { K.damp = v; draw(); } });
+  const sR = tw.slider({ label: "Paper turns", min: -0.03, max: 0.03, step: 0.001, value: K.rot, fmt: (v) => v.toFixed(3), onChange: (v) => { K.rot = v; draw(); } });
+  tw.buttons([["Draw it", draw]]);
+  tw.section("Pen");
+  tw.slider({ label: "Drawing speed", min: 20, max: 600, step: 10, value: STEPS, fmt: (v) => v + " steps/frame", onInput: (v) => (STEPS = v) });
+  tw.slider({ label: "Drawing length", min: 100, max: 1500, step: 10, value: TMAX, fmt: (v) => v + " s", onInput: (v) => (TMAX = v) });
+  tw.slider({ label: "Line width", min: 0.3, max: 4, step: 0.1, value: K.width, fmt: (v) => v.toFixed(1), onInput: (v) => (K.width = v) });
+  tw.slider({ label: "Ink", min: 0.1, max: 1, step: 0.01, value: K.ink, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.ink = v) });
+  tw.slider({ label: "Glow", min: 0, max: 4, step: 0.1, value: K.glow, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.glow = v) });
+  function syncSliders() {
+    sA.set(P.ratio[0]); sB.set(P.ratio[1]); sD.set(P.d[0]); sR.set(P.rot); sDt.set(Math.abs(P.f[3] - P.f[0]) < 0.2 ? Math.abs(P.f[3] - P.f[0]) : K.detune);
+    Object.assign(K, { a: P.ratio[0], b: P.ratio[1], damp: P.d[0], rot: P.rot });
+  }
 
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
   resize(); requestAnimationFrame(frame);

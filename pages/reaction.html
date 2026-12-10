@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #3fd3b0; background: #000; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
@@ -64,12 +65,14 @@
   };
   const SWATCH = { Lagoon: "#3fd3b0", Ember: "#ff7a45", Orchid: "#e070d0", Gold: "#e8b84a" };
   let [F, K] = PRESETS.Coral, pal = "Lagoon", paused = false;
+  // Everything else the Settings drawer can change.
+  const T = { Da: 1, Db: 0.5, speed: 14, grain: 2, brush: 7, relief: 5, shine: 0.45, vig: 0.9 };
 
   const VS = `#version 300 es
     in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
   const SIM = `#version 300 es
     precision highp float;
-    uniform sampler2D s; uniform vec2 px; uniform vec2 res; uniform float F, K; uniform vec4 brush;
+    uniform sampler2D s; uniform vec2 px; uniform vec2 res; uniform float F, K, Da, Db; uniform vec4 brush;
     in vec2 uv; out vec4 o;
     vec2 at(vec2 d){ return texture(s, uv + d*px).xy; }
     void main(){
@@ -77,27 +80,27 @@
       vec2 l = -c + .2*(at(vec2(1,0))+at(vec2(-1,0))+at(vec2(0,1))+at(vec2(0,-1)))
                   + .05*(at(vec2(1,1))+at(vec2(-1,-1))+at(vec2(1,-1))+at(vec2(-1,1)));
       float a = c.x, b = c.y, r = a*b*b;
-      a += 1.0*l.x - r + F*(1.-a);
-      b += 0.5*l.y + r - (K+F)*b;
+      a += Da*l.x - r + F*(1.-a);
+      b += Db*l.y + r - (K+F)*b;
       if (brush.z > 0. && distance(uv*res, brush.xy) < brush.z) { if (brush.w > 0.) b = .9; else { b = 0.; a = 1.; } }
       o = vec4(clamp(a,0.,1.), clamp(b,0.,1.), 0., 1.);
     }`;
   const SHOW = `#version 300 es
     precision highp float;
-    uniform sampler2D s; uniform vec2 px; uniform vec3 c0, c1, c2, c3;
+    uniform sampler2D s; uniform vec2 px; uniform vec3 c0, c1, c2, c3; uniform float relief, shine, vig;
     in vec2 uv; out vec4 o;
     float B(vec2 d){ return texture(s, uv + d*px).y; }
     void main(){
       float b = B(vec2(0));
-      vec3 n = normalize(vec3((B(vec2(-1,0))-B(vec2(1,0)))*5., (B(vec2(0,-1))-B(vec2(0,1)))*5., 1.));
+      vec3 n = normalize(vec3((B(vec2(-1,0))-B(vec2(1,0)))*relief, (B(vec2(0,-1))-B(vec2(0,1)))*relief, 1.));
       float light = clamp(dot(n, normalize(vec3(-.45,.55,.7))), 0., 1.);
       float t = smoothstep(0., .42, b);
       vec3 col = mix(c0, c1, smoothstep(0., .34, t));
       col = mix(col, c2, smoothstep(.3, .7, t));
       col = mix(col, c3, smoothstep(.72, 1., t));
       col *= .45 + .75*light;
-      col += pow(light, 28.) * .45 * t;
-      vec2 q = uv - .5; col *= 1. - dot(q,q)*.9;
+      col += pow(light, 28.) * shine * t;
+      vec2 q = uv - .5; col *= 1. - dot(q,q)*vig;
       o = vec4(col, 1.);
     }`;
 
@@ -147,7 +150,7 @@
   function resize(blank) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr);
-    SW = Math.max(64, Math.round(cv.clientWidth / 2)); SH = Math.max(64, Math.round(cv.clientHeight / 2));
+    SW = Math.max(64, Math.round(cv.clientWidth / T.grain)); SH = Math.max(64, Math.round(cv.clientHeight / T.grain));
     tex.forEach((t) => gl.deleteTexture(t)); fbo.forEach((f) => gl.deleteFramebuffer(f));
     const d = seedData(blank);
     tex = [makeTex(d), makeTex(d)];
@@ -159,14 +162,14 @@
   const brush = [0, 0, 0, 1];
   function toSim(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * SW, (1 - (e.clientY - r.top) / r.height) * SH]; }
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
-  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const [x, y] = toSim(e); brush[0] = x; brush[1] = y; brush[2] = e.button === 2 ? 18 : 7; brush[3] = e.button === 2 ? 0 : 1; });
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const [x, y] = toSim(e); brush[0] = x; brush[1] = y; brush[2] = e.button === 2 ? T.brush * 2.5 : T.brush; brush[3] = e.button === 2 ? 0 : 1; });
   cv.addEventListener("pointermove", (e) => { if (brush[2]) { const [x, y] = toSim(e); brush[0] = x; brush[1] = y; } });
   cv.addEventListener("pointerup", () => (brush[2] = 0));
 
   function step(n) {
     gl.useProgram(sim.p); gl.viewport(0, 0, SW, SH);
     gl.uniform2f(sim.u.px, 1 / SW, 1 / SH); gl.uniform2f(sim.u.res, SW, SH);
-    gl.uniform1f(sim.u.F, F); gl.uniform1f(sim.u.K, K); gl.uniform4fv(sim.u.brush, brush);
+    gl.uniform1f(sim.u.F, F); gl.uniform1f(sim.u.K, K); gl.uniform1f(sim.u.Da, T.Da); gl.uniform1f(sim.u.Db, T.Db); gl.uniform4fv(sim.u.brush, brush);
     gl.activeTexture(gl.TEXTURE0); gl.uniform1i(sim.u.s, 0);
     for (let i = 0; i < n; i++) {
       gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
@@ -180,13 +183,15 @@
     gl.bindTexture(gl.TEXTURE_2D, tex[cur]); gl.uniform1i(show.u.s, 0);
     gl.uniform2f(show.u.px, 1 / SW, 1 / SH);
     PALETTES[pal].forEach((c, i) => gl.uniform3fv(show.u["c" + i], c));
+    gl.uniform1f(show.u.relief, T.relief); gl.uniform1f(show.u.shine, T.shine); gl.uniform1f(show.u.vig, T.vig);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  function frame() { if (!paused || brush[2]) step(paused ? 1 : 14); draw(); requestAnimationFrame(frame); }
+  function frame() { if (!paused || brush[2]) step(paused ? 1 : T.speed); draw(); requestAnimationFrame(frame); }
 
   const $ = (id) => document.getElementById(id);
   function label() {
     $("fk").textContent = `f ${F.toFixed(4)} · k ${K.toFixed(4)}`;
+    if (typeof fS !== "undefined") { fS.set(F); kS.set(K); }
     document.querySelectorAll("#presets button").forEach((b) => b.classList.toggle("on", PRESETS[b.textContent][0] === F && PRESETS[b.textContent][1] === K));
   }
   $("presets").innerHTML = Object.keys(PRESETS).map((n) => `<button>${n}</button>`).join("");
@@ -198,6 +203,22 @@
   $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; $("pause").classList.toggle("on", paused); };
 
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => resize(false), 200); });
+  const tw = Tweaks.make(document.querySelector(".stage"));
+  tw.section("Chemistry");
+  tw.note("Tiny changes to feed and kill give completely different worlds. Try nudging one while it grows.");
+  const fS = tw.slider({ label: "Feed (f)", min: 0.005, max: 0.11, step: 0.0005, value: F, fmt: (v) => v.toFixed(4), onInput: (v) => { F = v; label(); } });
+  const kS = tw.slider({ label: "Kill (k)", min: 0.04, max: 0.075, step: 0.0005, value: K, fmt: (v) => v.toFixed(4), onInput: (v) => { K = v; label(); } });
+  tw.slider({ label: "How fast A spreads", min: 0.4, max: 1.2, step: 0.01, value: T.Da, fmt: (v) => v.toFixed(2), onInput: (v) => (T.Da = v) });
+  tw.slider({ label: "How fast B spreads", min: 0.15, max: 0.7, step: 0.01, value: T.Db, fmt: (v) => v.toFixed(2), onInput: (v) => (T.Db = v) });
+  tw.section("Dish");
+  tw.slider({ label: "Speed", min: 1, max: 40, step: 1, value: T.speed, fmt: (v) => v + " steps/frame", onInput: (v) => (T.speed = v) });
+  tw.slider({ label: "Pattern size", min: 1, max: 5, step: 0.5, value: T.grain, fmt: (v) => v.toFixed(1) + "×", onChange: (v) => { T.grain = v; resize(false); } });
+  tw.slider({ label: "Brush size", min: 2, max: 40, step: 1, value: T.brush, fmt: (v) => v + " cells", onInput: (v) => (T.brush = v) });
+  tw.section("Light");
+  tw.slider({ label: "Relief", min: 0, max: 20, step: 0.5, value: T.relief, fmt: (v) => v.toFixed(1), onInput: (v) => (T.relief = v) });
+  tw.slider({ label: "Shine", min: 0, max: 1.5, step: 0.05, value: T.shine, fmt: (v) => v.toFixed(2), onInput: (v) => (T.shine = v) });
+  tw.slider({ label: "Vignette", min: 0, max: 2, step: 0.05, value: T.vig, fmt: (v) => v.toFixed(2), onInput: (v) => (T.vig = v) });
+
   label(); resize(false); requestAnimationFrame(frame);
 })();
 </script>

@@ -62,6 +62,25 @@ body.studio { background: #07080c; }
 }
 .ctl-section h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 
+.ctl-section.fold > h3 { cursor: pointer; user-select: none; }
+.ctl-section.fold > h3::before { content: "▾"; font-size: 10px; transition: transform 0.15s; }
+.ctl-section.fold.shut > h3::before { transform: rotate(-90deg); }
+.ctl-section.shut > :not(h3) { display: none !important; }
+
+.studio-panel .colour { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.studio-panel .colour input { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+
+.studio-panel .sel {
+  width: 100%;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
 .ctl { display: flex; flex-direction: column; gap: 6px; }
 .ctl > label { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
 .ctl > label output { font-family: var(--mono); font-size: 12px; color: var(--text); }

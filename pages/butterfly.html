@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ff6b9d; }
     .stage {
@@ -132,9 +133,9 @@
 
 <script>
 (() => {
-  const G = 9.81;
   const DT = 0.002;           // physics step (s)
-  const L = 1;                // rod length (m), both rods, both masses = 1
+  // Physics and looks the Settings drawer can change. Upper rod is 1 m and upper bob 1 kg.
+  const K = { g: 9.81, m2: 1, l2: 1, drag: 0, fade: 0.28, width: 2, colours: "Rainbow", bobs: false };
 
   const stage = document.getElementById("stage");
   const cv = document.getElementById("sim");
@@ -158,13 +159,15 @@
   let W = 0, H = 0, dpr = 1, pivotX = 0, pivotY = 0, scale = 100;
 
   function deriv(a1, a2, w1, w2, out) {
+    // Double pendulum with m1 = 1, l1 = 1 and adjustable m2, l2, g, plus optional air drag.
+    const G = K.g, m2 = K.m2, l2 = K.l2, M = 1 + m2;
     const d = a1 - a2;
     const sd = Math.sin(d), cd = Math.cos(d);
-    const den = 3 - Math.cos(2 * d); // 2m1+m2 - m2 cos(2d), with m = 1
+    const den = 2 + m2 - m2 * Math.cos(2 * d);
     out[0] = w1;
     out[1] = w2;
-    out[2] = (-G * 3 * Math.sin(a1) - G * Math.sin(a1 - 2 * a2) - 2 * sd * (w2 * w2 * L + w1 * w1 * L * cd)) / (L * den);
-    out[3] = (2 * sd * (w1 * w1 * L * 2 + G * 2 * Math.cos(a1) + w2 * w2 * L * cd)) / (L * den);
+    out[2] = (-G * (2 + m2) * Math.sin(a1) - m2 * G * Math.sin(a1 - 2 * a2) - 2 * sd * m2 * (w2 * w2 * l2 + w1 * w1 * cd)) / den - K.drag * w1;
+    out[3] = (2 * sd * (w1 * w1 * M + G * M * Math.cos(a1) + w2 * w2 * l2 * m2 * cd)) / (l2 * den) - K.drag * w2;
   }
 
   const k1 = new Float64Array(4), k2 = new Float64Array(4), k3 = new Float64Array(4), k4 = new Float64Array(4);
@@ -189,8 +192,8 @@
     const xs = new Float64Array(N), ys = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       const o = i * 4;
-      const x = L * Math.sin(S[o]) + L * Math.sin(S[o + 1]);
-      const y = L * Math.cos(S[o]) + L * Math.cos(S[o + 1]);
+      const x = Math.sin(S[o]) + K.l2 * Math.sin(S[o + 1]);
+      const y = Math.cos(S[o]) + K.l2 * Math.cos(S[o + 1]);
       xs[i] = x; ys[i] = y; mx += x; my += y;
     }
     mx /= N; my /= N;
@@ -222,7 +225,7 @@
     H = cv.height = Math.round(r.height * dpr);
     pivotX = W / 2;
     pivotY = H * 0.42;
-    scale = Math.min(W, H) * 0.24;
+    scale = (Math.min(W, H) * 0.48) / (1 + K.l2);
     const cr = chart.getBoundingClientRect();
     chart.width = Math.round(cr.width * dpr);
     chart.height = Math.round(cr.height * dpr);
@@ -233,22 +236,26 @@
   function draw() {
     // motion-blur fade
     ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = "rgba(7, 8, 12, 0.28)";
+    ctx.fillStyle = `rgba(7, 8, 12, ${K.fade})`;
     ctx.fillRect(0, 0, W, H);
 
     ctx.globalCompositeOperation = "lighter";
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const alpha = Math.min(0.9, Math.max(0.05, 6 / N));
-    ctx.lineWidth = 2 * dpr;
+    ctx.lineWidth = K.width * dpr;
     for (let i = 0; i < N; i++) {
       const o = i * 4;
       const x1 = pivotX + scale * Math.sin(S[o]);
       const y1 = pivotY + scale * Math.cos(S[o]);
-      const x2 = x1 + scale * Math.sin(S[o + 1]);
-      const y2 = y1 + scale * Math.cos(S[o + 1]);
-      const hue = (i / N) * 330;
-      ctx.strokeStyle = `hsla(${hue}, 95%, 62%, ${alpha})`;
+      const x2 = x1 + scale * K.l2 * Math.sin(S[o + 1]);
+      const y2 = y1 + scale * K.l2 * Math.cos(S[o + 1]);
+      ctx.strokeStyle = colour(i / N, alpha);
+      if (K.bobs) {
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.beginPath(); ctx.arc(x2, y2, K.width * 1.6 * dpr, 0, 6.2832); ctx.fill();
+        continue;
+      }
       ctx.beginPath();
       ctx.moveTo(pivotX, pivotY);
       ctx.lineTo(x1, y1);
@@ -260,6 +267,15 @@
     ctx.beginPath();
     ctx.arc(pivotX, pivotY, 4 * dpr, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  function colour(f, a) {
+    switch (K.colours) {
+      case "Fire": return `hsla(${f * 60}, 100%, ${45 + f * 25}%, ${a})`;
+      case "Ice": return `hsla(${180 + f * 60}, 90%, ${55 + f * 20}%, ${a})`;
+      case "White": return `rgba(235, 240, 255, ${a})`;
+      default: return `hsla(${f * 330}, 95%, 62%, ${a})`;
+    }
   }
 
   function drawChart() {
@@ -355,6 +371,23 @@
     ui.hint.style.opacity = 0;
     reset();
   });
+
+  const tw = Tweaks.make(stage, { top: 150, bottom: 110 });
+  tw.section("Physics");
+  tw.slider({ label: "Gravity", min: 1, max: 30, step: 0.1, value: K.g, fmt: (v) => v.toFixed(1) + " m/s²", onInput: (v) => (K.g = v) });
+  tw.slider({ label: "Lower bob weight", min: 0.1, max: 5, step: 0.05, value: K.m2, fmt: (v) => v.toFixed(2) + "× upper", onInput: (v) => (K.m2 = v) });
+  tw.slider({ label: "Lower rod length", min: 0.3, max: 2.5, step: 0.05, value: K.l2, fmt: (v) => v.toFixed(2) + "× upper", onInput: (v) => { K.l2 = v; resize(); } });
+  tw.slider({ label: "Air drag", min: 0, max: 0.5, step: 0.005, value: K.drag, fmt: (v) => v.toFixed(3), onInput: (v) => (K.drag = v) });
+  tw.note("Drag eventually calms every pendulum, so they bunch back together.");
+  tw.section("Start");
+  const a1s = tw.slider({ label: "Upper arm angle", min: -180, max: 180, step: 1, value: Math.round(startA1 * 180 / Math.PI), fmt: (v) => v + "°", onChange: (v) => { startA1 = v * Math.PI / 180; reset(); } });
+  const a2s = tw.slider({ label: "Lower arm angle", min: -180, max: 180, step: 1, value: Math.round(startA2 * 180 / Math.PI), fmt: (v) => v + "°", onChange: (v) => { startA2 = v * Math.PI / 180; reset(); } });
+  cv.addEventListener("click", () => { a1s.set(Math.round(startA1 * 180 / Math.PI)); a2s.set(Math.round(startA2 * 180 / Math.PI)); });
+  tw.section("Look");
+  tw.choice({ options: ["Rainbow", "Fire", "Ice", "White"], value: K.colours, onPick: (v) => (K.colours = v) });
+  tw.slider({ label: "Trails", min: 0.02, max: 1, step: 0.01, value: K.fade, fmt: (v) => (v >= 1 ? "none" : Math.round(1 / v) + " frames"), onInput: (v) => (K.fade = v) });
+  tw.slider({ label: "Line width", min: 0.5, max: 6, step: 0.1, value: K.width, fmt: (v) => v.toFixed(1), onInput: (v) => (K.width = v) });
+  tw.toggle({ label: "Draw only the tips", value: K.bobs, onToggle: (v) => (K.bobs = v) });
 
   window.addEventListener("resize", resize);
   resize();

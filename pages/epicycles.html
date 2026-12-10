@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ff8fab; background: #07080d; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden;
@@ -48,6 +49,8 @@
   let W = 0, H = 0, dpr = 1, coeffs = [], shown = 300, t = 0, trail = [], drawing = null, current = "Heart";
 
   const TAU = Math.PI * 2;
+  // Everything the Settings drawer can change.
+  const K = { speed: 1, trail: 0.98, circles: true, arms: true, ring: 1, hue: 330, width: 2.2, glow: 1, zoom: 1, order: "Biggest first", dir: 1 };
   const SHAPES = {
     Heart: (u) => [16 * Math.sin(u) ** 3, -(13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u))],
     Star: (u) => {
@@ -90,10 +93,16 @@
       out.push({ freq: k < N / 2 ? k : k - N, amp: Math.hypot(re, im), phase: Math.atan2(im, re) });
     }
     // Keep the constant term first (it's the anchor), then biggest circles first.
-    const c0 = out.shift(); out.sort((a, b) => b.amp - a.amp); out.unshift(c0);
+    const c0 = out.shift();
+    if (K.order === "Slowest first") out.sort((a, b) => Math.abs(a.freq) - Math.abs(b.freq) || b.amp - a.amp);
+    else if (K.order === "Smallest first") out.sort((a, b) => a.amp - b.amp);
+    else out.sort((a, b) => b.amp - a.amp);
+    out.unshift(c0);
     return out;
   }
+  let lastPts = null;
   function load(rawPts) {
+    lastPts = rawPts;
     coeffs = dft(normalise(resample(rawPts)));
     $("slider").max = coeffs.length; shown = Math.min(+$("slider").value, coeffs.length);
     t = 0; trail = [];
@@ -112,7 +121,7 @@
 
   function frame() {
     ctx.clearRect(0, 0, W, H);
-    const S = Math.min(W, H) * 0.62, ox = W / 2, oy = H / 2 + 10 * dpr;
+    const S = Math.min(W, H) * 0.62 * K.zoom, ox = W / 2, oy = H / 2 + 10 * dpr;
     if (drawing) {
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 * dpr; ctx.beginPath();
       drawing.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
@@ -122,27 +131,28 @@
       for (let i = 0; i < shown; i++) {
         const c = coeffs[i], r = c.amp * S, a = c.freq * t + c.phase;
         const nx = x + r * Math.cos(a), ny = y + r * Math.sin(a);
-        if (i > 0 && r > 0.4 * dpr) {
+        if (i > 0 && r > 0.4 * dpr && (K.circles || K.arms)) {
           const fade = Math.max(0.05, 0.35 - i * 0.004);
-          ctx.strokeStyle = `rgba(160,180,255,${fade * 0.5})`; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
-          ctx.strokeStyle = `rgba(230,235,255,${fade * 1.6})`; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+          if (K.circles) { ctx.strokeStyle = `rgba(160,180,255,${fade * 0.5 * K.ring})`; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke(); }
+          if (K.arms) { ctx.strokeStyle = `rgba(230,235,255,${fade * 1.6 * K.ring})`; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke(); }
         }
         x = nx; y = ny;
       }
       trail.push([x, y]);
-      const keep = Math.round(N * 0.98); if (trail.length > keep) trail.shift();
+      const keep = Math.max(2, Math.round((N * K.trail) / K.speed)); while (trail.length > keep) trail.shift();
       ctx.lineCap = "round"; ctx.lineJoin = "round";
       for (let pass = 0; pass < 2; pass++) {
-        ctx.lineWidth = (pass ? 2.2 : 9) * dpr;
+        if (!pass && !K.glow) continue;
+        ctx.lineWidth = (pass ? K.width : K.width * 4) * dpr;
         for (let i = 1; i < trail.length; i++) {
           const u = i / trail.length;
-          ctx.strokeStyle = pass ? `hsla(${330 + u * 40},95%,${60 + u * 20}%,${u})` : `hsla(340,95%,60%,${u * 0.08})`;
+          ctx.strokeStyle = pass ? `hsla(${K.hue + u * 40},95%,${60 + u * 20}%,${u})` : `hsla(${K.hue + 10},95%,60%,${u * 0.08 * K.glow})`;
           ctx.beginPath(); ctx.moveTo(trail[i - 1][0], trail[i - 1][1]); ctx.lineTo(trail[i][0], trail[i][1]); ctx.stroke();
         }
       }
       ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 3.5 * dpr, 0, TAU); ctx.fill();
-      t += TAU / N;
-      if (t >= TAU) t -= TAU;
+      t += (TAU / N) * K.speed * K.dir;
+      if (t >= TAU) t -= TAU; else if (t < 0) t += TAU;
     }
     requestAnimationFrame(frame);
   }
@@ -158,6 +168,21 @@
   $("shapes").innerHTML = Object.keys(SHAPES).map((n) => `<button>${n}</button>`).join("");
   $("shapes").addEventListener("click", (e) => { if (SHAPES[e.target.textContent]) loadShape(e.target.textContent); });
   $("slider").addEventListener("input", (e) => { shown = +e.target.value; trail = []; label(); });
+
+  const tw = Tweaks.make(document.querySelector(".stage"), { top: 120 });
+  tw.section("Motion");
+  tw.slider({ label: "Speed", min: 0.1, max: 6, step: 0.1, value: K.speed, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => { K.speed = v; trail = []; } });
+  tw.toggle({ label: "Run backwards", value: false, onToggle: (v) => { K.dir = v ? -1 : 1; trail = []; } });
+  tw.choice({ label: "Order of the circles", options: ["Biggest first", "Slowest first", "Smallest first"], value: K.order, onPick: (v) => { K.order = v; if (lastPts) load(lastPts); } });
+  tw.section("Look");
+  tw.slider({ label: "Size", min: 0.3, max: 2, step: 0.01, value: K.zoom, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => { K.zoom = v; trail = []; } });
+  tw.slider({ label: "Trail length", min: 0.05, max: 1, step: 0.01, value: K.trail, fmt: (v) => Math.round(v * 100) + "% of a lap", onInput: (v) => (K.trail = v) });
+  tw.slider({ label: "Pen width", min: 0.5, max: 8, step: 0.1, value: K.width, fmt: (v) => v.toFixed(1), onInput: (v) => (K.width = v) });
+  tw.slider({ label: "Pen colour", min: 0, max: 360, step: 1, value: K.hue, fmt: (v) => v + "°", onInput: (v) => (K.hue = v) });
+  tw.slider({ label: "Glow", min: 0, max: 3, step: 0.05, value: K.glow, fmt: (v) => v.toFixed(2), onInput: (v) => (K.glow = v) });
+  tw.slider({ label: "Circle brightness", min: 0, max: 3, step: 0.05, value: K.ring, fmt: (v) => v.toFixed(2), onInput: (v) => (K.ring = v) });
+  tw.toggle({ label: "Show circles", value: K.circles, onToggle: (v) => (K.circles = v) });
+  tw.toggle({ label: "Show arms", value: K.arms, onToggle: (v) => (K.arms = v) });
 
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
   resize(); $("slider").value = 60; loadShape("Heart"); requestAnimationFrame(frame);

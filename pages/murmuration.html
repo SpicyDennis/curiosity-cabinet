@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ffb36b; background: #1a1020; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
@@ -43,7 +44,10 @@
 <script>
 (() => {
   const cv = document.getElementById("sky"), ctx = cv.getContext("2d");
-  const MAX = 3000, R = 40, R2 = R * R, SEP2 = 13 * 13, FOCAL = 900, DEPTH = 700;
+  const MAX = 5000, FOCAL = 900, DEPTH = 700;
+  let R = 40, R2 = R * R, SEP2 = 13 * 13;
+  // The three rules and everything else the Settings drawer can change.
+  const K = { align: 0.06, cohere: 0.0035, separate: 1.4, speed: 1, roam: 1, fear: 1.6, reach: 150, size: 2.6, flap: 0.5 };
   const px = new Float32Array(MAX), py = new Float32Array(MAX), pz = new Float32Array(MAX);
   const vx = new Float32Array(MAX), vy = new Float32Array(MAX), vz = new Float32Array(MAX);
   const cellOf = new Int32Array(MAX), order = new Int32Array(MAX);
@@ -92,10 +96,12 @@
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
-    gw = Math.ceil(W / R) + 2; gh = Math.ceil(H / R) + 2; start = new Int32Array(gw * gh + 1);
+    regrid();
     paintSky();
     for (let i = 0; i < MAX; i++) place(i);
   }
+
+  function regrid() { R2 = R * R; gw = Math.ceil(W / R) + 2; gh = Math.ceil(H / R) + 2; start = new Int32Array(gw * gh + 1); }
 
   function step() {
     // Bucket birds into a grid so each only checks nearby cells.
@@ -132,19 +138,19 @@
       }
       let fx = 0, fy = 0, fz = 0;
       if (n) {
-        fx += (ax / n - vx[i]) * 0.06 + (cx / n) * 0.0035; fy += (ay / n - vy[i]) * 0.06 + (cy / n) * 0.0035; fz += (az / n - vz[i]) * 0.06 + (cz / n) * 0.0035;
+        fx += (ax / n - vx[i]) * K.align + (cx / n) * K.cohere; fy += (ay / n - vy[i]) * K.align + (cy / n) * K.cohere; fz += (az / n - vz[i]) * K.align + (cz / n) * K.cohere;
       }
-      fx += sx * 1.4; fy += sy * 1.4; fz += sz * 1.4;
-      fx += (lx - px[i]) * 0.00009; fy += (ly - py[i]) * 0.00012; fz += (lz - pz[i]) * 0.00006;
+      fx += sx * K.separate; fy += sy * K.separate; fz += sz * K.separate;
+      fx += (lx - px[i]) * 0.00009 * K.roam; fy += (ly - py[i]) * 0.00012 * K.roam; fz += (lz - pz[i]) * 0.00006 * K.roam;
       // Soft walls
       if (px[i] < W * 0.06) fx += 0.12; else if (px[i] > W * 0.94) fx -= 0.12;
       if (py[i] < H * 0.08) fy += 0.12; else if (py[i] > H * 0.68) fy -= 0.15;
       if (pz[i] < 0) fz += 0.1; else if (pz[i] > DEPTH) fz -= 0.1;
       // The falcon
-      const dx = px[i] - pred.x, dy = py[i] - pred.y, d2 = dx * dx + dy * dy, PR = 150 * s;
-      if (d2 < PR * PR) { const d = Math.sqrt(d2) + 1, f = (1 - d / PR) * 1.6; fx += (dx / d) * f; fy += (dy / d) * f; }
+      const dx = px[i] - pred.x, dy = py[i] - pred.y, d2 = dx * dx + dy * dy, PR = K.reach * s;
+      if (d2 < PR * PR) { const d = Math.sqrt(d2) + 1, f = (1 - d / PR) * K.fear; fx += (dx / d) * f; fy += (dy / d) * f; }
       vx[i] += fx; vy[i] += fy; vz[i] += fz;
-      const sp = Math.hypot(vx[i], vy[i], vz[i]), lo = 2.2 * s, hi = 4.6 * s;
+      const sp = Math.hypot(vx[i], vy[i], vz[i]), lo = 2.2 * s * K.speed, hi = 4.6 * s * K.speed;
       const k = sp < lo ? lo / sp : sp > hi ? hi / sp : 1;
       vx[i] *= k; vy[i] *= k; vz[i] *= k;
     }
@@ -173,10 +179,10 @@
     const cxs = W / 2, cys = H * 0.42;
     for (let i = 0; i < N; i++) {
       const sc = FOCAL / (FOCAL + pz[i]), x = cxs + (px[i] - cxs) * sc, y = cys + (py[i] - cys) * sc;
-      const sp = Math.hypot(vx[i], vy[i]) + 0.001, L = 2.6 * dpr * sc;
+      const sp = Math.hypot(vx[i], vy[i]) + 0.001, L = K.size * dpr * sc;
       const b = sc > 0.8 ? 0 : sc > 0.66 ? 1 : 2;
       // A tiny chevron: two wings that flap with a per-bird phase.
-      const ux = vx[i] / sp, uy = vy[i] / sp, flap = Math.sin(t * 0.5 + i) * 0.6 + 0.6;
+      const ux = vx[i] / sp, uy = vy[i] / sp, flap = Math.sin(t * K.flap + i) * 0.6 + 0.6;
       buckets[b].moveTo(x - ux * L - uy * L * flap, y - uy * L + ux * L * flap);
       buckets[b].lineTo(x + ux * L * 0.6, y + uy * L * 0.6);
       buckets[b].lineTo(x - ux * L + uy * L * flap, y - uy * L - ux * L * flap);
@@ -202,8 +208,27 @@
   });
   cv.addEventListener("pointerleave", () => { last = null; pred.mouseAt = -1e9; pred.phase = 120; pred.x = pred.y = -9999; });
   document.querySelectorAll(".tools [data-n]").forEach((b) => b.addEventListener("click", () => {
-    N = +b.dataset.n; document.querySelectorAll(".tools [data-n]").forEach((o) => o.classList.toggle("on", o === b));
+    N = +b.dataset.n; birds.set(N); document.querySelectorAll(".tools [data-n]").forEach((o) => o.classList.toggle("on", o === b));
   }));
+
+  const tw = Tweaks.make(document.querySelector(".stage"));
+  tw.section("The flock");
+  const birds = tw.slider({ label: "Birds", min: 50, max: MAX, step: 50, value: N, fmt: (v) => v.toLocaleString(), onInput: (v) => { N = v; document.querySelectorAll(".tools [data-n]").forEach((o) => o.classList.toggle("on", +o.dataset.n === v)); } });
+  tw.slider({ label: "Flying speed", min: 0.3, max: 2.5, step: 0.05, value: K.speed, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => (K.speed = v) });
+  tw.slider({ label: "How far each bird sees", min: 15, max: 90, step: 1, value: R, fmt: (v) => v + " px", onInput: (v) => { R = v; regrid(); } });
+  tw.slider({ label: "Roaming", min: 0, max: 4, step: 0.05, value: K.roam, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => (K.roam = v) });
+  tw.section("The three rules");
+  tw.slider({ label: "Don't crowd (strength)", min: 0, max: 5, step: 0.05, value: K.separate, fmt: (v) => v.toFixed(2), onInput: (v) => (K.separate = v) });
+  tw.slider({ label: "Personal space", min: 4, max: 40, step: 1, value: 13, fmt: (v) => v + " px", onInput: (v) => (SEP2 = v * v) });
+  tw.slider({ label: "Fly the way they fly", min: 0, max: 0.25, step: 0.005, value: K.align, fmt: (v) => v.toFixed(3), onInput: (v) => (K.align = v) });
+  tw.slider({ label: "Stay close", min: 0, max: 0.02, step: 0.0005, value: K.cohere, fmt: (v) => v.toFixed(4), onInput: (v) => (K.cohere = v) });
+  tw.section("The falcon");
+  tw.slider({ label: "Fear", min: 0, max: 6, step: 0.1, value: K.fear, fmt: (v) => v.toFixed(1), onInput: (v) => (K.fear = v) });
+  tw.slider({ label: "Scare radius", min: 40, max: 400, step: 5, value: K.reach, fmt: (v) => v + " px", onInput: (v) => (K.reach = v) });
+  tw.section("Looks");
+  tw.slider({ label: "Bird size", min: 1, max: 8, step: 0.1, value: K.size, fmt: (v) => v.toFixed(1), onInput: (v) => (K.size = v) });
+  tw.slider({ label: "Wing beats", min: 0, max: 1.5, step: 0.05, value: K.flap, fmt: (v) => v.toFixed(2), onInput: (v) => (K.flap = v) });
+  tw.buttons([["Scatter everyone", () => { for (let i = 0; i < MAX; i++) place(i); }]]);
   document.getElementById("falcon").addEventListener("click", (e) => { pred.auto = !pred.auto; e.target.classList.toggle("on", pred.auto); pred.x = pred.y = -9999; });
 
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });

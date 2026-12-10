@@ -88,9 +88,19 @@
       return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
     },
     onResize(fn) { let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(fn, 150); }); },
-    section(parent, title) {
+    // A titled group of controls. Pass { fold: true } to let the title fold it open and shut,
+    // or { closed: true } to start it shut.
+    section(parent, title, o = {}) {
       const s = el("div", "ctl-section");
-      if (title) s.appendChild(el("h3", null, title));
+      if (title) {
+        const h = el("h3", null, title);
+        s.appendChild(h);
+        if (o.fold || o.closed) {
+          s.classList.add("fold");
+          if (o.closed) s.classList.add("shut");
+          h.onclick = () => s.classList.toggle("shut");
+        }
+      }
       parent.appendChild(s);
       return s;
     },
@@ -106,7 +116,37 @@
       if (o.onChange) inp.addEventListener("change", () => o.onChange(+inp.value));
       w.append(lab, inp);
       parent.appendChild(w);
-      return { input: inp, get value() { return +inp.value; }, set(v) { inp.value = v; out.textContent = fmt(+inp.value); } };
+      return {
+        input: inp, el: w,
+        get value() { return +inp.value; },
+        set(v) { inp.value = v; out.textContent = fmt(+inp.value); },
+        label(t) { lab.querySelector("span").textContent = t; },
+      };
+    },
+    // A dropdown. options: values, or { value, label } objects.
+    select(parent, o) {
+      const w = el("div", "ctl");
+      if (o.label) w.appendChild(el("label", null, `<span>${o.label}</span>`));
+      const s = el("select", "sel");
+      for (const opt of o.options) {
+        const op = el("option", null, typeof opt === "object" ? opt.label : opt);
+        op.value = typeof opt === "object" ? opt.value : opt;
+        s.appendChild(op);
+      }
+      s.value = o.value;
+      s.addEventListener("change", () => o.onPick(s.value));
+      w.appendChild(s);
+      parent.appendChild(w);
+      return { input: s, el: w, set(v) { s.value = v; }, get value() { return s.value; } };
+    },
+    // A colour picker; onPick gets "#rrggbb" while dragging.
+    color(parent, o) {
+      const lab = el("label", "colour", `<input type="color"><span>${o.label || ""}</span>`);
+      const inp = lab.querySelector("input");
+      inp.value = o.value;
+      inp.addEventListener("input", () => o.onPick(inp.value));
+      parent.appendChild(lab);
+      return { input: inp, el: lab, set(v) { inp.value = v; }, get value() { return inp.value; } };
     },
     choice(parent, o) {
       const w = el("div", "ctl");
@@ -124,7 +164,7 @@
       set(o.value);
       w.appendChild(row);
       parent.appendChild(w);
-      return { set };
+      return { set, el: w };
     },
     swatches(parent, o) {
       const w = el("div", "ctl");
@@ -143,7 +183,7 @@
       set(o.value);
       w.appendChild(row);
       parent.appendChild(w);
-      return { set };
+      return { set, el: w };
     },
     toggle(parent, o) {
       const lab = el("label", "toggle", `<input type="checkbox"><span>${o.label}</span>`);

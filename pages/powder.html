@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ffb347; background: #08080b; }
     .wrap { display: flex; flex-direction: column; height: calc(100vh - 49px); min-height: 520px; }
@@ -59,9 +60,11 @@
 
   let GW = 0, GH = 0, grid, life, shade, stamp, frameNo = 0, img, buf;
   let cur = SAND, brush = 4, mouse = null, down = false;
+  // Everything the Settings drawer can change.
+  const K = { steps: 1, fire: 1, flow: 4, grow: 1, cool: 1, density: 0.35, rain: -1, rainAmt: 0.3, cell: 0 };
 
   function resize() {
-    const r = cv.getBoundingClientRect(), cell = r.width > 1400 ? 4 : 3;
+    const r = cv.getBoundingClientRect(), cell = K.cell || (r.width > 1400 ? 4 : 3);
     const nw = Math.floor(r.width / cell), nh = Math.floor(r.height / cell);
     const old = grid ? { grid, life, shade, GW, GH } : null;
     GW = nw; GH = nh; cv.width = GW; cv.height = GH;
@@ -108,14 +111,14 @@
         if (m === LAVA && Math.random() < 0.5) return; // lava is sluggish
         const heavier = (t) => (DENSITY[t] ?? 99) < DENSITY[m];
         if (tryMove(x, y, x, y + 1, heavier) || tryMove(x, y, x + dir, y + 1, heavier) || tryMove(x, y, x - dir, y + 1, heavier)) return;
-        const spread = m === LAVA ? 1 : 4;
+        const spread = m === LAVA ? 1 : K.flow;
         for (let s = 1; s <= spread; s++) { if (at(x + dir * s, y) !== E) break; if (s === spread || at(x + dir * s, y + 1) === E) { swap(i, idx(x + dir * s, y)); return; } }
         if (m === LAVA) {
           neighbours(x, y, (j, nx, ny) => {
             if (grid[j] === WATER) { set(j, STEAM, 60 + Math.random() * 60); set(i, ROCK); }
             else if (FLAMMABLE.has(grid[j]) && Math.random() < 0.3) set(j, FIRE, 30 + Math.random() * 40);
           });
-          if (Math.random() < 0.003) set(i, ROCK);
+          if (Math.random() < 0.003 * K.cool) set(i, ROCK);
         }
         return;
       }
@@ -126,7 +129,7 @@
         neighbours(x, y, (j) => {
           const t = grid[j];
           if (t === WATER) { set(j, STEAM, 80 + Math.random() * 60); doused = true; }
-          else if (FLAMMABLE.has(t) && Math.random() < (t === OIL ? 0.5 : t === PLANT ? 0.12 : 0.04)) set(j, FIRE, t === WOOD ? 90 + Math.random() * 80 : 20 + Math.random() * 40);
+          else if (FLAMMABLE.has(t) && Math.random() < (t === OIL ? 0.5 : t === PLANT ? 0.12 : 0.04) * K.fire) set(j, FIRE, t === WOOD ? 90 + Math.random() * 80 : 20 + Math.random() * 40);
         });
         if (doused) { set(i, SMOKE, 60); return; }
         if (Math.random() < 0.5) tryMove(x, y, x + (Math.random() * 3 | 0) - 1, y - 1, (t) => t === SMOKE);
@@ -142,11 +145,11 @@
         return;
       }
       case PLANT: {
-        if (life[i] > 0 && Math.random() < 0.06) { // young shoots creep upward, drinking water
+        if (life[i] > 0 && Math.random() < 0.06 * K.grow) { // young shoots creep upward, drinking water
           const nx = x + (Math.random() * 3 | 0) - 1, ny = y - 1;
           if (inb(nx, ny) && (grid[idx(nx, ny)] === E || grid[idx(nx, ny)] === WATER)) { set(idx(nx, ny), PLANT, life[i] - 1); life[i] = 0; }
         }
-        if (Math.random() < 0.02) neighbours(x, y, (j) => { if (grid[j] === WATER && Math.random() < 0.3) set(j, PLANT, 6); });
+        if (Math.random() < 0.02 * K.grow) neighbours(x, y, (j) => { if (grid[j] === WATER && Math.random() < 0.3) set(j, PLANT, 6); });
         return;
       }
       case WOOD: return;
@@ -170,7 +173,7 @@
       if (cur === E) { set(i, E); continue; }
       const solid = cur === WALL || cur === WOOD || cur === PLANT;
       if (grid[i] !== E && cur !== FIRE) continue;
-      if (!solid && Math.random() > 0.35) continue; // scatter loose stuff
+      if (!solid && Math.random() > K.density) continue; // scatter loose stuff
       set(i, cur, cur === FIRE ? 30 + Math.random() * 50 : cur === PLANT ? 0 : 0);
     }
   }
@@ -221,7 +224,33 @@
   cv.addEventListener("pointerup", () => (down = false));
   cv.addEventListener("pointerleave", () => { if (!down) mouse = null; });
 
-  function frame() { if (down) paint(); step(); render(); requestAnimationFrame(frame); }
+  function rain() {
+    if (K.rain < 0) return;
+    const n = Math.max(1, Math.round(GW * K.rainAmt * 0.05));
+    for (let k = 0; k < n; k++) { const i = idx((Math.random() * GW) | 0, 0); if (grid[i] === E) set(i, K.rain, K.rain === FIRE ? 40 : 0); }
+  }
+  let acc = 0;
+  function frame() {
+    if (down) paint();
+    acc += K.steps;
+    while (acc >= 1) { rain(); step(); acc -= 1; }
+    render(); requestAnimationFrame(frame);
+  }
+
+  const tw = Tweaks.make(document.querySelector(".box"));
+  tw.section("Time");
+  tw.slider({ label: "Speed", min: 0, max: 6, step: 0.25, value: K.steps, fmt: (v) => (v ? v + "×" : "paused"), onInput: (v) => (K.steps = v) });
+  tw.section("Chemistry");
+  tw.slider({ label: "How fast fire spreads", min: 0, max: 5, step: 0.1, value: K.fire, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.fire = v) });
+  tw.slider({ label: "How far liquids run", min: 1, max: 12, step: 1, value: K.flow, fmt: (v) => v + " cells", onInput: (v) => (K.flow = v) });
+  tw.slider({ label: "Plant growth", min: 0, max: 8, step: 0.1, value: K.grow, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.grow = v) });
+  tw.slider({ label: "Lava cools", min: 0, max: 20, step: 0.5, value: K.cool, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.cool = v) });
+  tw.section("Weather");
+  tw.choice({ label: "It's raining", options: [{ value: -1, label: "Nothing" }, ...MATS.filter((m) => m[0] !== E && m[0] !== WALL && m[0] !== WOOD).map((m) => ({ value: m[0], label: m[1] }))], value: -1, onPick: (v) => (K.rain = +v) });
+  tw.slider({ label: "How hard", min: 0.02, max: 2, step: 0.02, value: K.rainAmt, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.rainAmt = v) });
+  tw.section("Brush and grid");
+  tw.slider({ label: "Pour density", min: 0.05, max: 1, step: 0.05, value: K.density, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.density = v) });
+  tw.choice({ label: "Grain size", options: [{ value: 0, label: "Auto" }, { value: 2, label: "Fine" }, { value: 3, label: "Medium" }, { value: 5, label: "Chunky" }, { value: 8, label: "Huge" }], value: 0, onPick: (v) => { K.cell = +v; resize(); } });
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
   resize(); scene(); requestAnimationFrame(frame);
 })();

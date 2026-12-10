@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #ffd166; }
     .wrap {
@@ -81,20 +82,22 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const cv = $("plate"), ctx = cv.getContext("2d"), box = $("box");
-  const N = 26000;
-  const px = new Float32Array(N), py = new Float32Array(N);
-  let n = 3, m = 5, size = 600, img = null, buf = null;
+  const MAXN = 90000;
+  const px = new Float32Array(MAXN), py = new Float32Array(MAXN);
+  let N = 26000, n = 3, m = 5, size = 600, img = null, buf = null;
+  // Everything the Settings drawer can change.
+  const K = { shake: 0.03, jitter: 0.0009, steps: 4, plus: false, grain: [120, 96, 48], glowAmt: 1, guide: 0, wave: "sine", vol: 0.05 };
 
   // Nodal pattern of a square plate: standing wave a·cos(nπx)cos(mπy) ± cos(mπx)cos(nπy).
   function amp(x, y) {
     const a = Math.cos(n * Math.PI * x) * Math.cos(m * Math.PI * y);
     const b = Math.cos(m * Math.PI * x) * Math.cos(n * Math.PI * y);
-    return n === m ? a + b : a - b; // n = m would cancel to nothing with the minus sign
+    return n === m || K.plus ? a + b : a - b; // n = m would cancel to nothing with the minus sign
   }
   const hz = () => Math.round(55 * Math.sqrt(n * n + m * m));
 
   function scatter(cx, cy, r) {
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < MAXN; i++) {
       if (r != null) {
         const dx = px[i] - cx, dy = py[i] - cy;
         if (dx * dx + dy * dy > r * r) continue;
@@ -115,7 +118,7 @@
   function step() {
     for (let i = 0; i < N; i++) {
       const a = Math.abs(amp(px[i], py[i]));
-      const k = 0.0009 + a * 0.03;   // shaking is strongest away from the nodes
+      const k = K.jitter + a * K.shake;   // shaking is strongest away from the nodes
       let x = px[i] + (Math.random() - 0.5) * k;
       let y = py[i] + (Math.random() - 0.5) * k;
       if (x < 0) x = -x; else if (x > 1) x = 2 - x;
@@ -127,11 +130,22 @@
   function draw() {
     buf.fill(0);
     const d = img.data, s = size - 1;
+    if (K.guide > 0) {
+      // Faint map of how hard each spot shakes: the sand should end up in the dark lines.
+      const g = 4, gv = K.guide * 60;
+      for (let y = 0; y < size; y += g) for (let x = 0; x < size; x += g) {
+        const v = Math.abs(amp(x / s, y / s)) * gv;
+        for (let yy = y; yy < Math.min(size, y + g); yy++) for (let xx = x; xx < Math.min(size, x + g); xx++) {
+          const o = (yy * size + xx) * 4; d[o] = v * 0.4; d[o + 1] = v * 0.7; d[o + 2] = v; d[o + 3] = v;
+        }
+      }
+    }
+    const [gr, gg, gb] = K.grain, ga = 150 * K.glowAmt;
     for (let i = 0; i < N; i++) {
       const x = (px[i] * s) | 0, y = (py[i] * s) | 0, o = (y * size + x) * 4;
       // grains add up, so dense lines glow brighter
-      d[o] = Math.min(255, d[o] + 120); d[o + 1] = Math.min(255, d[o + 1] + 96);
-      d[o + 2] = Math.min(255, d[o + 2] + 48); d[o + 3] = Math.min(255, d[o + 3] + 150);
+      d[o] = Math.min(255, d[o] + gr * K.glowAmt); d[o + 1] = Math.min(255, d[o + 1] + gg * K.glowAmt);
+      d[o + 2] = Math.min(255, d[o + 2] + gb * K.glowAmt); d[o + 3] = Math.min(255, d[o + 3] + ga);
     }
     ctx.clearRect(0, 0, size, size);
     ctx.putImageData(img, 0, 0);
@@ -147,11 +161,11 @@
     soundOn = !soundOn;
     if (soundOn && !ac) {
       ac = new AudioContext();
-      osc = ac.createOscillator(); osc.type = "sine";
+      osc = ac.createOscillator(); osc.type = K.wave;
       gain = ac.createGain(); gain.gain.value = 0;
       osc.connect(gain).connect(ac.destination); osc.start(); setTone();
     }
-    if (ac) gain.gain.setTargetAtTime(soundOn ? 0.05 : 0, ac.currentTime, 0.05);
+    if (ac) gain.gain.setTargetAtTime(soundOn ? K.vol : 0, ac.currentTime, 0.05);
     $("sound").textContent = soundOn ? "Sound on" : "Sound off";
     $("sound").setAttribute("aria-pressed", soundOn);
   });
@@ -179,12 +193,27 @@
     scatter((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, 0.18);
   });
 
+  const tw = Tweaks.make(document.querySelector("aside"), { inline: true, title: "More settings" });
+  tw.section("Sand");
+  tw.slider({ label: "Grains", min: 2000, max: MAXN, step: 1000, value: N, fmt: (v) => v.toLocaleString(), onInput: (v) => (N = v) });
+  tw.slider({ label: "Shaking", min: 0.005, max: 0.12, step: 0.001, value: K.shake, fmt: (v) => v.toFixed(3), onInput: (v) => (K.shake = v) });
+  tw.slider({ label: "Restlessness", min: 0, max: 0.006, step: 0.0001, value: K.jitter, fmt: (v) => v.toFixed(4), onInput: (v) => (K.jitter = v) });
+  tw.slider({ label: "Speed", min: 1, max: 16, step: 1, value: K.steps, fmt: (v) => v + " steps/frame", onInput: (v) => (K.steps = v) });
+  tw.toggle({ label: "Other symmetry (add the waves, don't subtract)", value: K.plus, onToggle: (v) => (K.plus = v) });
+  tw.section("Look");
+  tw.color({ label: "Sand colour", value: "#f0c060", onPick: (h) => { const x = parseInt(h.slice(1), 16); K.grain = [((x >> 16) & 255) / 2, ((x >> 8) & 255) / 2, (x & 255) / 2]; } });
+  tw.slider({ label: "Grain brightness", min: 0.2, max: 2, step: 0.05, value: K.glowAmt, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => (K.glowAmt = v) });
+  tw.slider({ label: "Show where it shakes", min: 0, max: 1, step: 0.05, value: K.guide, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.guide = v) });
+  tw.section("Tone");
+  tw.choice({ label: "Wave shape", options: ["sine", "triangle", "square", "sawtooth"], value: K.wave, onPick: (v) => { K.wave = v; if (osc) osc.type = v; } });
+  tw.slider({ label: "Volume", min: 0, max: 0.3, step: 0.01, value: K.vol, fmt: (v) => Math.round(v / 0.3 * 100) + "%", onInput: (v) => { K.vol = v; if (ac && soundOn) gain.gain.setTargetAtTime(v, ac.currentTime, 0.05); } });
+
   window.addEventListener("resize", resize);
   resize();
   scatter();
   setMode(n, m);
   (function frame() {
-    for (let s = 0; s < 4; s++) step();
+    for (let s = 0; s < K.steps; s++) step();
     draw();
     requestAnimationFrame(frame);
   })();

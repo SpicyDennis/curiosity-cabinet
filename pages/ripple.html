@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #5ee7ff; background: #020812; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
@@ -49,6 +50,8 @@
   };
   let mode = "Drops", GW = 0, GH = 0, a, b, c, wall, damp, energy, img, buf, off, octx, t = 0, bright = false;
   let sources = [], dragging = null, drawing = 0;
+  // Everything the Settings drawer can change.
+  const K = { speed: 0.42, keep: 0.9995, absorb: true, steps: 2, amp: 2.2, pebble: 4, splash: 6, rain: 0.6, gap: 0.025, sep: 0.12, look: "Water", gain: 1 };
 
   function resize() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
@@ -57,16 +60,19 @@
     GW = Math.round(r.width / cell); GH = Math.round(r.height / cell);
     a = new Float32Array(GW * GH); b = new Float32Array(GW * GH); c = new Float32Array(GW * GH);
     wall = new Uint8Array(GW * GH); energy = new Float32Array(GW * GH); damp = new Float32Array(GW * GH);
-    const edge = 24;
-    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
-      const d = Math.min(x, y, GW - 1 - x, GH - 1 - y);
-      damp[y * GW + x] = d < edge ? 0.9 + 0.1 * (d / edge) ** 0.5 : 0.9995; // soak waves up at the edges
-    }
+    buildDamp();
     off = document.createElement("canvas"); off.width = GW; off.height = GH; octx = off.getContext("2d");
     img = octx.createImageData(GW, GH); buf = new Uint32Array(img.data.buffer);
     setMode(mode);
   }
 
+  function buildDamp() {
+    const edge = K.absorb ? 24 : 0;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const d = Math.min(x, y, GW - 1 - x, GH - 1 - y);
+      damp[y * GW + x] = d < edge ? 0.9 + 0.1 * (d / edge) ** 0.5 : K.keep; // soak waves up at the edges
+    }
+  }
   function setMode(m) {
     mode = m; a.fill(0); b.fill(0); wall.fill(0); energy.fill(0); t = 0;
     [...$("modes").children].forEach((el) => el.classList.toggle("on", el.textContent === m));
@@ -74,7 +80,7 @@
     sources = [];
     if (m === "Two sources") sources = [{ x: GW * 0.42, y: GH * 0.5 }, { x: GW * 0.58, y: GH * 0.5 }];
     if (m === "Double slit") {
-      const wx = Math.round(GW * 0.33), gap = Math.max(3, Math.round(GH * 0.025)), sep = Math.round(GH * 0.12);
+      const wx = Math.round(GW * 0.33), gap = Math.max(2, Math.round(GH * K.gap)), sep = Math.round(GH * K.sep);
       for (let y = 0; y < GH; y++) {
         const dy = Math.abs(y - GH / 2), open = Math.abs(dy - sep / 2) < gap / 2;
         if (!open) for (let k = 0; k < 3; k++) wall[y * GW + wx + k] = 1;
@@ -85,10 +91,10 @@
 
   const freq = () => 0.08 + ($("freq").value / 100) * 0.32;
   function step() {
-    const c2 = 0.42, w = freq();
+    const c2 = K.speed, w = freq();
     t++;
-    for (const s of sources) { const i = (s.y | 0) * GW + (s.x | 0); a[i] = Math.sin(t * w) * 2.2; }
-    if (mode === "Double slit") { const v = Math.sin(t * w) * 1.2; for (let y = 1; y < GH - 1; y++) a[y * GW + 26] = v; }
+    for (const s of sources) { const i = (s.y | 0) * GW + (s.x | 0); a[i] = Math.sin(t * w) * K.amp; }
+    if (mode === "Double slit") { const v = Math.sin(t * w) * K.amp * 0.55; for (let y = 1; y < GH - 1; y++) a[y * GW + 26] = v; }
     for (let y = 1; y < GH - 1; y++) {
       const row = y * GW;
       for (let x = 1; x < GW - 1; x++) {
@@ -108,15 +114,18 @@
       if (wall[i]) { buf[i] = 0xffe8e0d8; continue; }
       let r, g, bl;
       if (bright) {
-        const e = Math.min(1, Math.sqrt(energy[i]) * 1.4);
+        const e = Math.min(1, Math.sqrt(energy[i]) * 1.4 * K.gain);
         r = e * e * 255; g = e * 230; bl = 40 + e * 215;
       } else {
         const v = a[i];
         // light the surface from the top-left using the local slope, so it reads as water
         const sx = x > 0 && x < GW - 1 ? a[i + 1] - a[i - 1] : 0, sy = y > 0 && y < GH - 1 ? a[i + GW] - a[i - GW] : 0;
-        const lit = Math.max(-1, Math.min(1, (-sx - sy) * 1.6));
-        const h = Math.max(-1, Math.min(1, v * 0.8));
-        r = 6 + Math.max(0, h) * 60 + Math.max(0, lit) * 200 - Math.min(0, h) * 20;
+        const lit = Math.max(-1, Math.min(1, (-sx - sy) * 1.6 * K.gain));
+        const h = Math.max(-1, Math.min(1, v * 0.8 * K.gain));
+        if (K.look === "Ink") { r = g = bl = 236 - Math.abs(h) * 120 - Math.max(0, lit) * 90; }
+        else if (K.look === "Heat") { r = 128 + h * 127; g = 40 + (1 - Math.abs(h)) * 60 + Math.max(0, lit) * 120; bl = 128 - h * 127; }
+        else if (K.look === "Contours") { const band = Math.abs(Math.sin(v * 9 * K.gain)); r = 20 + band * 40; g = 30 + band * 200; bl = 60 + band * 170; }
+        else r = 6 + Math.max(0, h) * 60 + Math.max(0, lit) * 200 - Math.min(0, h) * 20;
         g = 30 + Math.max(0, h) * 150 + Math.max(0, lit) * 220 + h * 30;
         bl = 70 + Math.max(0, h) * 150 + Math.max(0, lit) * 200 - Math.min(0, h) * 50;
       }
@@ -132,7 +141,7 @@
   }
 
   function drop(x, y, amp) {
-    const R = 4;
+    const R = K.pebble; amp *= K.splash / 6;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const xx = (x | 0) + dx, yy = (y | 0) + dy; if (xx < 1 || yy < 1 || xx >= GW - 1 || yy >= GH - 1) continue;
       a[yy * GW + xx] += amp * Math.exp(-(dx * dx + dy * dy) / 5);
@@ -172,10 +181,34 @@
 
   let idle = 0;
   function frame() {
-    if (mode === "Drops" && ++idle % 70 === 0 && Math.random() < 0.6) drop(4 + Math.random() * (GW - 8), 4 + Math.random() * (GH - 8), 4);
-    step(); step(); render();
+    if (mode === "Drops" && ++idle % 70 === 0 && Math.random() < K.rain) drop(4 + Math.random() * (GW - 8), 4 + Math.random() * (GH - 8), 4);
+    for (let s = 0; s < K.steps; s++) step();
+    render();
     requestAnimationFrame(frame);
   }
+  const tw = Tweaks.make(document.querySelector(".stage"));
+  tw.section("Water");
+  tw.slider({ label: "Wave speed", min: 0.05, max: 0.5, step: 0.01, value: K.speed, fmt: (v) => v.toFixed(2), onInput: (v) => (K.speed = v) });
+  tw.slider({ label: "Simulation speed", min: 1, max: 6, step: 1, value: K.steps, fmt: (v) => v + " steps/frame", onInput: (v) => (K.steps = v) });
+  tw.slider({ label: "How long ripples last", min: 0.98, max: 1, step: 0.0005, value: K.keep, fmt: (v) => (v >= 1 ? "forever" : Math.round(1 / (1 - v)) + " steps"), onInput: (v) => { K.keep = v; buildDamp(); } });
+  tw.toggle({ label: "Soak up waves at the edges", value: K.absorb, onToggle: (v) => { K.absorb = v; buildDamp(); } });
+  tw.section("Pebbles and sources");
+  tw.slider({ label: "Pebble size", min: 1, max: 12, step: 1, value: K.pebble, onInput: (v) => (K.pebble = v) });
+  tw.slider({ label: "Splash", min: 1, max: 20, step: 0.5, value: K.splash, onInput: (v) => (K.splash = v) });
+  tw.slider({ label: "Rain (Drops)", min: 0, max: 1, step: 0.05, value: K.rain, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.rain = v) });
+  tw.slider({ label: "Source strength", min: 0.3, max: 6, step: 0.1, value: K.amp, fmt: (v) => v.toFixed(1), onInput: (v) => (K.amp = v) });
+  tw.buttons([
+    ["Add a source here", () => sources.push({ x: GW * (0.3 + Math.random() * 0.4), y: GH * (0.3 + Math.random() * 0.4) })],
+    ["Remove sources", () => (sources = [])],
+    ["Clear walls", () => wall.fill(0)],
+  ]);
+  tw.section("Double slit");
+  tw.slider({ label: "Slit width", min: 0.008, max: 0.08, step: 0.002, value: K.gap, fmt: (v) => Math.round(v * 1000) / 10 + "%", onChange: (v) => { K.gap = v; setMode("Double slit"); } });
+  tw.slider({ label: "Slit spacing", min: 0.04, max: 0.4, step: 0.01, value: K.sep, fmt: (v) => Math.round(v * 100) + "%", onChange: (v) => { K.sep = v; setMode("Double slit"); } });
+  tw.section("Look");
+  tw.choice({ options: ["Water", "Ink", "Heat", "Contours"], value: K.look, onPick: (v) => (K.look = v) });
+  tw.slider({ label: "Contrast", min: 0.3, max: 4, step: 0.05, value: K.gain, fmt: (v) => v.toFixed(2) + "×", onInput: (v) => (K.gain = v) });
+
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
   resize(); requestAnimationFrame(frame);
 })();

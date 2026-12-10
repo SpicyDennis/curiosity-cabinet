@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pixel Alchemy · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #c77dff; }
+    .studio-stage { padding: 0; }
+    .studio-stage canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; box-shadow: none; cursor: grab; max-width: none; max-height: none; }
+    .studio-stage canvas#cv.dragging { cursor: grabbing; }
+    .studio-stage .hint { text-shadow: 0 1px 6px #000; color: #c9cfdc; }
+    .stage-tools { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; z-index: 2; }
+    .stage-tools button {
+      background: rgba(20, 24, 33, .7); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 12px; cursor: pointer;
+    }
+    .stage-tools button:hover, .stage-tools button.on { border-color: var(--accent); color: var(--accent); }
+    .fps { position: absolute; left: 12px; top: 12px; font-family: var(--mono); font-size: 11px; color: #aab2c4; text-shadow: 0 1px 4px #000; pointer-events: none; }
+    body.wide .studio-wrap { grid-template-columns: minmax(0, 1fr) 0; }
+    body.wide .studio-panel { display: none; }
+    .studio-panel .recipes .btn { font-size: 12px; padding: 5px 10px; }
+    .studio-panel .ctl.mod > label span::after { content: " ∿"; color: var(--accent); }
+    .studio-panel .mod-slot { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+    .studio-panel .mod-slot .ctl { min-width: 0; }
+    .studio-panel .colours { display: flex; gap: 10px; flex-wrap: wrap; }
+    .studio-panel .btn.rec { background: #ff4d6d; border-color: #ff4d6d; color: #fff; }
+    .studio-panel .status { font-size: 12px; color: var(--muted); margin: 0; }
+    .nogl { color: var(--muted); padding: 24px; text-align: center; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage" id="stage">
+      <canvas id="cv"></canvas>
+      <div class="fps" id="fps"></div>
+      <div class="stage-tools">
+        <button id="b-pause" title="Space">Pause</button>
+        <button id="b-wide" title="H">Hide panel</button>
+        <button id="b-full" title="F">Full screen</button>
+      </div>
+      <div class="hint">Drag to move (orbit in 3D) · scroll to zoom · click for a ripple · double-click to recentre · keys: Space R M H F S</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Pixel <em>Alchemy</em></h1><p class="sub">Build a shader by turning knobs: pick a pattern, bend space, colour it, feed it back into itself, point your camera at it.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), panel = document.getElementById("panel"), stage = document.getElementById("stage");
+  const gl = cv.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true, alpha: false });
+  if (!gl) {
+    stage.innerHTML = `<div class="nogl">Pixel Alchemy needs WebGL2, which this browser doesn't offer.</div>`;
+    return;
+  }
+  const floatOK = !!gl.getExtension("EXT_color_buffer_float");
+
+  // ---------------------------------------------------------------- patterns and palettes
+  // Each pattern's two knobs (A, B) and its detail slider get their own names.
+  const PATTERNS = [
+    { id: "clouds", name: "Clouds", A: "Softness", B: "Ridges", D: "Detail" },
+    { id: "marble", name: "Marble", A: "Swirl", B: "Fold", D: "Detail" },
+    { id: "cells", name: "Cells", A: "Fill", B: "Wander", D: "Detail" },
+    { id: "plasma", name: "Plasma", A: "Layers", B: "Hardness", D: "Detail" },
+    { id: "rings", name: "Rings", A: "Density", B: "Wobble", D: "Detail" },
+    { id: "stripes", name: "Stripes", A: "Waviness", B: "Hardness", D: "Detail" },
+    { id: "dots", name: "Dots", A: "Size", B: "Squareness", D: "Detail" },
+    { id: "weave", name: "Weave", A: "Thickness", B: "Chaos", D: "Detail" },
+    { id: "flower", name: "Flower", A: "Petals", B: "Spikiness", D: "Detail" },
+    { id: "tunnel", name: "Tunnel", A: "Twist", B: "Segments", D: "Detail" },
+    { id: "julia", name: "Julia", A: "Seed x", B: "Seed y", D: "Iterations" },
+    { id: "video", name: "Camera", A: "Real colour", B: "Outline", D: "Detail" },
+    { id: "gyroid", name: "Gyroid", A: "Thickness", B: "Warp", D: "Quality", d3: true },
+    { id: "blobs", name: "Blobs", A: "Melt", B: "Spread", D: "Quality", d3: true },
+    { id: "sponge", name: "Sponge", A: "Twist", B: "Holes", D: "Depth", d3: true },
+    { id: "bulb", name: "Bulb", A: "Power", B: "Breathe", D: "Iterations", d3: true },
+    { id: "lattice", name: "Lattice", A: "Size", B: "Wobble", D: "Quality", d3: true },
+  ];
+  const patIndex = (id) => Math.max(0, PATTERNS.findIndex((p) => p.id === id));
+
+  // Cosine palettes (a + b·cos(2π(c·t + d))) or a list of colour stops.
+  const PALETTES = {
+    Sunset: { cos: [[.5, .5, .5], [.5, .5, .5], [1, 1, 1], [0, .1, .2]] },
+    Rainbow: { cos: [[.5, .5, .5], [.5, .5, .5], [1, 1, 1], [0, .33, .67]] },
+    Candy: { cos: [[.5, .5, .5], [.5, .5, .5], [1, 1, .5], [.8, .9, .3]] },
+    Toxic: { cos: [[.5, .5, .5], [.5, .5, .5], [2, 1, 0], [.5, .2, .25]] },
+    Peach: { cos: [[.8, .5, .4], [.2, .4, .2], [2, 1, 1], [0, .25, .25]] },
+    Ice: { cos: [[.45, .6, .75], [.4, .35, .3], [1, 1, 1], [.55, .6, .65]] },
+    Fire: { stops: ["#000000", "#5a0a0a", "#e0401a", "#ffb030", "#fff4c0"] },
+    Ocean: { stops: ["#020b1a", "#0b3d6b", "#1f8fb0", "#7fe0d6", "#f0fff8"] },
+    Neon: { stops: ["#05000f", "#3a0ca3", "#f72585", "#4cc9f0", "#e0fbff"] },
+    Forest: { stops: ["#0b1a0f", "#1f4d2b", "#6a994e", "#d4c685", "#f7efd2"] },
+    Gold: { stops: ["#000000", "#3a2a08", "#b8862b", "#f5d67a", "#fffbe8"] },
+    Mono: { stops: ["#050505", "#f4f1ea"] },
+  };
+  const hexRGB = (h) => { const n = parseInt(h.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+  const rgbHex = (c) => "#" + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+  const cosAt = (P, t) => [0, 1, 2].map((i) => P[0][i] + P[1][i] * Math.cos(6.2831853 * (P[2][i] * t + P[3][i])));
+  function paletteOf(name) { return name === "Custom" ? { stops: [S.c1, S.c2, S.c3] } : PALETTES[name] || PALETTES.Sunset; }
+  function swatchCols(name) { const p = paletteOf(name); return p.cos ? [0.1, 0.45, 0.8].map((t) => rgbHex(cosAt(p.cos, t))) : p.stops.length > 2 ? p.stops.slice(1) : p.stops; }
+
+  // ---------------------------------------------------------------- the settings
+  const DEFS = {}, ORDER = {};
+  const f2 = (v) => v.toFixed(2), pct = (v) => Math.round(v * 100) + "%", deg = (v) => Math.round(v) + "°", int = (v) => String(Math.round(v)), xx = (v) => v.toFixed(2) + "×";
+  function num(sec, key, label, min, max, step, value, fmt = f2) { DEFS[key] = { sec, key, label, min, max, step, value, fmt }; (ORDER[sec] ||= []).push(key); }
+  num("pattern", "scale", "Scale", 0.2, 8, 0.01, 2, xx);
+  num("pattern", "detail", "Detail", 1, 8, 1, 5, int);
+  num("pattern", "A", "Knob A", 0, 1, 0.001, 0.5, pct);
+  num("pattern", "B", "Knob B", 0, 1, 0.001, 0.5, pct);
+  num("pattern", "speed", "Speed", 0, 3, 0.01, 0.4, xx);
+  num("space", "zoom", "Zoom", 0.2, 6, 0.01, 1, xx);
+  num("space", "rot", "Turn", -180, 180, 1, 0, deg);
+  num("space", "spin", "Spin", -1, 1, 0.01, 0, f2);
+  num("space", "kaleido", "Kaleidoscope", 0, 16, 1, 0, (v) => (v < 2 ? "off" : int(v)));
+  num("space", "tile", "Repeat", 1, 8, 1, 1, (v) => (v < 2 ? "off" : int(v) + "×"));
+  num("space", "polar", "Polar", 0, 1, 0.01, 0, pct);
+  num("space", "twist", "Twist", -4, 4, 0.01, 0, f2);
+  num("space", "wave", "Wave", 0, 2, 0.01, 0, f2);
+  num("space", "waveF", "Wave size", 0.5, 12, 0.1, 3, (v) => v.toFixed(1));
+  num("space", "bulge", "Fisheye", -1, 1, 0.01, 0, f2);
+  num("colour", "palCycles", "Bands", 0.25, 5, 0.01, 1, xx);
+  num("colour", "palShift", "Shift", 0, 1, 0.001, 0, pct);
+  num("colour", "palSpeed", "Colour flow", -1, 1, 0.01, 0.05, f2);
+  num("colour", "hue", "Hue", -180, 180, 1, 0, deg);
+  num("colour", "sat", "Saturation", 0, 2, 0.01, 1, pct);
+  num("colour", "contrast", "Contrast", 0.2, 2.5, 0.01, 1, xx);
+  num("colour", "bright", "Brightness", -0.5, 0.5, 0.01, 0, f2);
+  num("colour", "relief", "Relief", 0, 1, 0.01, 0, pct);
+  num("colour", "light", "Light angle", 0, 360, 1, 45, deg);
+  num("solid", "camDist", "Distance", 1.2, 8, 0.01, 3.5, f2);
+  num("solid", "fov", "Lens", 0.5, 3, 0.01, 1.6, f2);
+  num("solid", "orbit", "Auto orbit", -1, 1, 0.01, 0.15, f2);
+  num("solid", "glow", "Glow", 0, 1, 0.01, 0.2, pct);
+  num("solid", "fog", "Fog", 0, 1, 0.01, 0.3, pct);
+  num("feedback", "fb", "Feedback", 0, 0.99, 0.01, 0, pct);
+  num("feedback", "fbZoom", "Feedback zoom", 0.9, 1.1, 0.001, 1.01, (v) => v.toFixed(3));
+  num("feedback", "fbRot", "Feedback turn", -0.1, 0.1, 0.001, 0, (v) => v.toFixed(3));
+  num("feedback", "fbHue", "Colour drift", -0.05, 0.05, 0.001, 0, (v) => v.toFixed(3));
+  num("feedback", "fbMelt", "Melt", 0, 1, 0.01, 0, pct);
+  num("effects", "bloom", "Bloom", 0, 1.5, 0.01, 0.3, pct);
+  num("effects", "chroma", "Colour split", 0, 1, 0.01, 0, pct);
+  num("effects", "edge", "Neon edges", 0, 1, 0.01, 0, pct);
+  num("effects", "pix", "Pixels", 1, 32, 1, 1, (v) => (v < 2 ? "off" : int(v) + " px"));
+  num("effects", "post", "Posterize", 0, 16, 1, 0, (v) => (v < 2 ? "off" : int(v) + " levels"));
+  num("effects", "scan", "Scanlines", 0, 1, 0.01, 0, pct);
+  num("effects", "grain", "Grain", 0, 1, 0.01, 0.05, pct);
+  num("effects", "vig", "Vignette", 0, 1, 0.01, 0.35, pct);
+  num("video", "vAmt", "Layer amount", 0, 1, 0.01, 0.6, pct);
+  num("video", "vWarp", "Warp by picture", 0, 1, 0.01, 0, pct);
+  num("pointer", "pStr", "Strength", 0, 1, 0.01, 0.35, pct);
+  num("pointer", "pRad", "Reach", 0.05, 1.5, 0.01, 0.4, f2);
+  num("pointer", "ripple", "Click ripples", 0, 1, 0.01, 0.5, pct);
+
+  const FB_MODES = ["blend", "trails", "echo"];
+  const V_BLENDS = ["off", "over", "multiply", "screen", "difference", "mask"];
+  const PFX = ["off", "swirl", "magnify", "pinch", "waves", "spotlight"];
+  const MOD_SOURCES = ["sine", "triangle", "saw", "square", "random", "bass", "mid", "treble", "loudness", "pointer x", "pointer y"];
+  const AUDIO_SOURCES = ["bass", "mid", "treble", "loudness"];
+
+  const D = {
+    pattern: "marble", pal: "Sunset", c1: "#12002b", c2: "#ff3d7f", c3: "#ffd166",
+    mirX: false, mirY: false, invert: false, dither: false, fbMode: "blend",
+    vBlend: "off", vMirror: true, vBend: false, pfx: "swirl",
+    yaw: 0.6, pitch: 0.35, panX: 0, panY: 0, res: "1", autoRes: true,
+    mods: [0, 1, 2].map(() => ({ t: "", s: "sine", r: 0.2, d: 0.25 })),
+  };
+  for (const k in DEFS) D[k] = DEFS[k].value;
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  let S = clone(D);
+  let E = S; // S with the movers applied; rebuilt every frame
+
+  // ---------------------------------------------------------------- shaders
+  const VS = `#version 300 es
+    in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
+
+  // Every float uniform the scene shader reads, and where its value comes from.
+  const on = (k) => () => (E[k] ? 1 : 0);
+  const SCENE_U = {
+    uPat: () => patIndex(E.pattern), uScale: "scale", uDetail: "detail", uA: "A", uB: "B", uSpeed: "speed",
+    uZoom: "zoom", uRot: "rot", uSpin: "spin", uKaleido: "kaleido", uTile: "tile", uPolar: "polar", uTwist: "twist",
+    uWave: "wave", uWaveF: "waveF", uBulge: "bulge", uMirX: on("mirX"), uMirY: on("mirY"), uPanX: "panX", uPanY: "panY",
+    uPalType: () => (paletteOf(E.pal).cos ? 0 : 1), uNStops: () => (paletteOf(E.pal).stops || []).length,
+    uPalShift: "palShift", uPalCycles: "palCycles", uPalSpeed: "palSpeed", uHue: "hue", uSat: "sat",
+    uContrast: "contrast", uBright: "bright", uInvert: on("invert"), uRelief: "relief", uLight: "light",
+    uCamDist: "camDist", uFov: "fov", uOrbit: "orbit", uYaw: "yaw", uPitch: "pitch", uGlow: "glow", uFog: "fog",
+    uFb: "fb", uFbMode: () => FB_MODES.indexOf(E.fbMode), uFbZoom: "fbZoom", uFbRot: "fbRot", uFbHue: "fbHue", uFbMelt: "fbMelt",
+    uVOn: () => (vid.on ? 1 : 0), uVAsp: () => vid.asp, uVMirror: () => (vid.live && E.vMirror ? 1 : 0), uVBend: on("vBend"),
+    uVBlend: () => V_BLENDS.indexOf(E.vBlend), uVAmt: "vAmt", uVWarp: "vWarp",
+    uPfx: () => PFX.indexOf(E.pfx), uPStr: "pStr", uPRad: "pRad", uRipple: "ripple",
+    uMouseX: () => mouse.x, uMouseY: () => mouse.y, uTime: () => time,
+  };
+  const POST_U = {
+    uChroma: "chroma", uBloom: "bloom", uEdge: "edge", uPix: "pix", uPost: "post", uDither: on("dither"),
+    uScan: "scan", uGrain: "grain", uVig: "vig", uTime: () => time,
+  };
+
+  const COMMON = `
+    #define PI 3.14159265
+    #define TAU 6.2831853
+    mat2 rot(float a){ float c=cos(a), s=sin(a); return mat2(c,s,-s,c); }
+    float hash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+    vec2 hash2(vec2 p){ vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); p3+=dot(p3,p3.yzx+33.33); return fract((p3.xx+p3.yz)*p3.zy); }
+    float luma(vec3 c){ return dot(c, vec3(.299,.587,.114)); }
+    vec3 hueShift(vec3 c, float h){ vec3 k=vec3(.57735); float ca=cos(h); return c*ca + cross(k,c)*sin(h) + k*dot(k,c)*(1.-ca); }
+  `;
+
+  const SCENE = `#version 300 es
+    precision highp float;
+    in vec2 uv; out vec4 o;
+    uniform vec2 uRes; uniform sampler2D uPrev, uVideo;
+    uniform vec3 uRip[6]; uniform vec3 uPa, uPb, uPc, uPd; uniform vec3 uStops[5];
+    ${Object.keys(SCENE_U).map((n) => `uniform float ${n};`).join(" ")}
+    #define uMouse vec2(uMouseX,uMouseY)
+    #define uPan vec2(uPanX,uPanY)
+    ${COMMON}
+
+    float noise(vec2 p){ vec2 i=floor(p), f=fract(p), u=f*f*(3.-2.*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),u.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x), u.y); }
+    float fbm(vec2 p, float oct, float g){ float s=0., a=1., n=0.;
+      for(int i=0;i<8;i++){ if(float(i)>=oct) break; s+=a*noise(p); n+=a; a*=g; p=rot(.6)*p*2.02+vec2(3.1,1.7); }
+      return s/n; }
+
+    vec3 palette(float t){
+      if(uPalType<.5) return clamp(uPa + uPb*cos(TAU*(uPc*t+uPd)), 0., 1.);
+      t = 1.-abs(fract(t*.5)*2.-1.);
+      float x = t*(uNStops-1.);
+      vec3 c = uStops[0];
+      for(int i=1;i<5;i++){ if(float(i)>=uNStops) break; c = mix(c, uStops[i], smoothstep(0.,1.,clamp(x-float(i-1),0.,1.))); }
+      return c;
+    }
+
+    // The camera picture, cover-fitted to the screen. p is in screen units (height runs -1..1).
+    vec3 video(vec2 p){
+      float sa = uRes.x/uRes.y, f = max(1., sa/uVAsp);
+      vec2 q = p/f; q.x /= uVAsp;
+      vec2 t = vec2(q.x*.5+.5, .5-q.y*.5);
+      if(uVMirror>.5) t.x = 1.-t.x;
+      return texture(uVideo, t).rgb;
+    }
+
+    vec2 pointerWarp(vec2 p){
+      int m = int(uPfx+.5);
+      if(m<1 || m>4) return p;
+      vec2 d = p-uMouse; float r2 = dot(d,d), fall = exp(-r2/(uPRad*uPRad));
+      if(m==1) return uMouse + rot(uPStr*4.*fall)*d;
+      if(m==2) return uMouse + d*(1.-uPStr*.85*fall);
+      if(m==3) return uMouse + d*(1.+uPStr*1.5*fall);
+      float r = sqrt(r2);
+      return p + d/(r+1e-4)*sin(r*28.-uTime*7.)*uPStr*.05*fall;
+    }
+    vec2 ripples(vec2 p){
+      for(int i=0;i<6;i++){
+        vec3 R = uRip[i]; if(R.z<0. || R.z>5.) continue;
+        vec2 d = p-R.xy; float r = length(d), front = R.z*1.1;
+        float w = exp(-pow((r-front)*3.,2.))*sin((r-front)*26.)*exp(-R.z*.6);
+        p += d/(r+1e-4)*w*uRipple*.1;
+      }
+      return p;
+    }
+
+    float pattern2D(int pat, vec2 p, vec2 praw, float t){
+      if(pat==0){ float v=fbm(p+vec2(t*.3,t*.13), uDetail, .25+uA*.6); v=(v-.5)*1.8+.5; float rd=1.-abs(v*2.-1.); return mix(v, rd*rd, uB); }
+      if(pat==1){
+        vec2 q=vec2(fbm(p+vec2(0.,t*.2),uDetail,.5), fbm(p+vec2(5.2,1.3)-t*.15,uDetail,.5));
+        vec2 r=vec2(fbm(p+uA*4.*q+vec2(1.7,9.2)+t*.12,uDetail,.5), fbm(p+uA*4.*q+vec2(8.3,2.8)-t*.1,uDetail,.5));
+        return fbm(p+uB*4.*r,uDetail,.5)*1.6-.3;
+      }
+      if(pat==2){
+        vec2 i=floor(p), f=fract(p); float d1=8., d2=8., id=0.;
+        for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+          vec2 g=vec2(x,y), h=hash2(i+g);
+          vec2 oo=mix(h, .5+.5*sin(t+TAU*h), uB);
+          vec2 r=g+oo-f; float d=dot(r,r);
+          if(d<d1){ d2=d1; d1=d; id=hash(i+g); } else if(d<d2) d2=d;
+        }
+        float e=clamp((sqrt(d2)-sqrt(d1))*1.5,0.,1.);
+        return mix(e*.9, id*(.35+.65*smoothstep(0.,.12,e)), uA);
+      }
+      if(pat==3){
+        float v=0., n=2.+floor(uA*6.); p*=2.5;
+        for(int i=0;i<8;i++){ if(float(i)>=n) break; float fi=float(i);
+          v+=sin(dot(p,vec2(cos(fi*2.4),sin(fi*2.4)))*(1.+fi*.4)+t*(1.+fi*.3)+fi); }
+        v=.5+.5*v/sqrt(n); float w=mix(.5,.02,uB); return smoothstep(.5-w,.5+w,v);
+      }
+      if(pat==4){ float r=length(p)+uB*(fbm(p*1.3+t*.2,uDetail,.5)-.5)*2.; return .5+.5*sin(r*TAU*(.3+uA*2.5)-t*3.); }
+      if(pat==5){
+        float x=p.x+uA*(.5*sin(p.y*2.+t)+.3*sin(p.y*5.3-t*1.3)+(fbm(p*1.5,uDetail,.5)-.5)*1.5);
+        float v=.5+.5*sin(x*TAU+t), w=mix(.5,.02,uB); return smoothstep(.5-w,.5+w,v);
+      }
+      if(pat==6){
+        vec2 id=floor(p), g=fract(p)-.5;
+        float pulse=.5+.5*sin(t*2.+dot(id,vec2(.7,1.3)));
+        float d=mix(length(g), max(abs(g.x),abs(g.y)), uB);
+        float r=(.06+uA*.44)*(.7+.3*pulse), aa=fwidth(d);
+        return mix(d*.5, .55+.45*hash(id), smoothstep(r+aa,r-aa,d));
+      }
+      if(pat==7){
+        vec2 id=floor(p), f=fract(p)-.5;
+        if(hash(id)<uB*.5) f.x=-f.x;
+        float d=min(abs(length(f-.5)-.5), abs(length(f+.5)-.5));
+        float w=.03+uA*.2, aa=fwidth(d);
+        float flow=.5+.5*sin((f.x+f.y)*6.+t*3.+hash(id)*6.);
+        return mix(.06, .45+.55*flow, smoothstep(w+aa,w-aa,d));
+      }
+      if(pat==8){
+        float a=atan(p.y,p.x), r=length(p), k=floor(2.+uA*10.);
+        float pet=pow(abs(cos(a*k*.5+t*.2)), .4+uB*5.);
+        float f=r/(.3+.7*pet);
+        return .5+.5*cos(f*TAU*1.2-t*2.);
+      }
+      if(pat==9){
+        float r=length(p)+1e-3, a=atan(p.y,p.x)/PI, N=floor(2.+uB*12.);
+        float u=a*N*.5+uA*.8/r+t*.1, w=.7/r+t*1.5;
+        float v=.5+.5*sin(u*TAU)*sin(w*PI);
+        return mix(.5, v, smoothstep(0.,.3,r));
+      }
+      if(pat==10){
+        vec2 z=p*.6, c=(vec2(uA,uB)*2.-1.)+.02*vec2(sin(t),cos(t*1.3));
+        float n=0., mx=24.+uDetail*22.;
+        for(int i=0;i<200;i++){ if(float(i)>=mx) break; z=vec2(z.x*z.x-z.y*z.y, 2.*z.x*z.y)+c; if(dot(z,z)>64.) break; n+=1.; }
+        if(n>=mx) return 0.;
+        return (n-log2(log2(dot(z,z)))+4.)*.04;
+      }
+      if(pat==11){ float l=luma(video(praw)); return mix(l, clamp(fwidth(l)*25.,0.,1.), uB); }
+      return 0.;
+    }
+
+    // ------------------------------------------------ solids, drawn by ray marching
+    float gTrap;
+    float smin(float a,float b,float k){ float h=clamp(.5+.5*(b-a)/k,0.,1.); return mix(b,a,h)-k*h*(1.-h); }
+    float sdBox(vec3 p,vec3 b){ vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.); }
+    float map(vec3 q, float t, int pat){
+      gTrap=0.;
+      if(pat==12){
+        float k=uScale*1.5; vec3 s=q*k; s+=uB*sin(s.zxy*.5+t);
+        float g=dot(sin(s),cos(s.zxy)); gTrap=g*.2+.5;
+        return max((abs(g)-(.05+uA*.9))/k*.55, length(q)-1.6);
+      }
+      if(pat==13){
+        float d=1e9;
+        for(int i=0;i<7;i++){ float fi=float(i);
+          vec3 c=vec3(sin(t*.7+fi*1.9), sin(t*.9+fi*2.7), cos(t*.8+fi*1.3))*(.3+uB*.9);
+          float di=length(q-c)-(.3+.08*sin(fi*3.));
+          if(di<d) gTrap=fi/7.;
+          d=smin(d,di,.1+uA*.7); }
+        return d;
+      }
+      if(pat==14){
+        float d=sdBox(q,vec3(1.)), s=1.; int it=1+int(uDetail*.6);
+        for(int m=0;m<6;m++){ if(m>=it) break;
+          q.xz=rot(uA*.8*sin(t*.3+float(m)))*q.xz;
+          vec3 a=mod(q*s,2.)-1.; s*=3.;
+          vec3 r=abs(1.-3.*abs(a));
+          float c=(min(max(r.x,r.y),min(max(r.y,r.z),max(r.z,r.x)))-1.+(uB-.5)*.8)/s;
+          if(c>d){ d=c; gTrap=float(m)/5.; } }
+        return d;
+      }
+      if(pat==15){
+        vec3 z=q/1.15, c=z; float dr=1., r=length(z), trap=1e9;
+        float pw=2.+uA*10.+uB*2.*sin(t*.6); int it=3+int(uDetail);
+        for(int i=0;i<12;i++){ if(i>=it) break; r=length(z); if(r>2.) break;
+          float th=acos(clamp(z.z/max(r,1e-6),-1.,1.))*pw, ph=atan(z.y,z.x)*pw;
+          dr=pow(r,pw-1.)*pw*dr+1.;
+          z=pow(r,pw)*vec3(sin(th)*cos(ph),sin(ph)*sin(th),cos(th))+c;
+          trap=min(trap,dot(z,z)); }
+        gTrap=sqrt(trap)*.6;
+        return .5*log(max(r,1e-4))*r/dr*1.15;
+      }
+      vec3 c=mod(q,2.)-1., id=floor(q*.5);
+      float rr=.12+uA*.6+uB*.2*sin(t*2.+dot(id,vec3(1.7,2.3,3.1)));
+      gTrap=fract(dot(id,vec3(.13,.27,.41)));
+      return length(c)-rr;
+    }
+    vec3 normal3(vec3 p, float t, int pat){
+      vec2 e=vec2(.001,-.001);
+      return normalize(e.xyy*map(p+e.xyy,t,pat)+e.yyx*map(p+e.yyx,t,pat)+e.yxy*map(p+e.yxy,t,pat)+e.xxx*map(p+e.xxx,t,pat));
+    }
+    // Returns palette position, shade, highlight and glow.
+    vec4 render3D(vec2 p, float t, int pat){
+      float yaw=uYaw+uTime*uOrbit, pitch=uPitch;
+      vec3 ro=uCamDist*vec3(cos(pitch)*sin(yaw), sin(pitch), cos(pitch)*cos(yaw));
+      vec3 fw=normalize(-ro), rt=normalize(cross(fw,vec3(0,1,0))), up=cross(rt,fw);
+      vec3 rd=normalize(p.x*rt+p.y*up+uFov*fw);
+      float tt=0., glow=0., d=1.; bool hit=false; int steps=40+int(uDetail)*15;
+      for(int i=0;i<170;i++){ if(i>=steps) break;
+        d=map(ro+rd*tt,t,pat);
+        glow+=.015/(1.+d*d*400.);
+        if(abs(d)<.0007*tt+.0003){ hit=true; break; }
+        tt+=d*.85; if(tt>24.) break; }
+      vec3 L=normalize(vec3(cos(uLight*PI/180.),.8,sin(uLight*PI/180.)));
+      float fogf=1.-exp(-tt*tt*uFog*.02), bg=.04+.06*(rd.y*.5+.5);
+      if(!hit) return vec4(.6+.2*rd.y, bg, 0., glow*uGlow*2.);
+      vec3 pos=ro+rd*tt, n=normal3(pos,t,pat);
+      map(pos,t,pat); float trap=gTrap;
+      float dif=max(dot(n,L),0.), occ=0., sca=1.;
+      for(int i=1;i<=5;i++){ float h=.02+.08*float(i); occ+=(h-map(pos+n*h,t,pat))*sca; sca*=.7; }
+      float ao=clamp(1.-2.*occ,0.,1.);
+      float sp=pow(max(dot(reflect(rd,n),L),0.),40.), fr=pow(1.+dot(rd,n),3.);
+      float shade=mix((.12+.88*dif)*ao+fr*.35*ao, bg, fogf);
+      return vec4(trap+length(pos)*.25+.1*n.y, shade, sp*ao*(1.-fogf)*.8, glow*uGlow*2.);
+    }
+
+    void main(){
+      vec2 p0=(gl_FragCoord.xy-.5*uRes)/uRes.y*2.;
+      vec2 p=ripples(pointerWarp(p0));
+      if(uVWarp>0. && uVOn>.5){ vec3 vc=video(p0); p+=(vc.rg-.5)*uVWarp*.6; }
+      p*=1.+uBulge*(dot(p,p)*.35-.35);
+      p/=uZoom;
+      p=rot(uRot*PI/180.+uTime*uSpin)*p;
+      if(uPolar>0.){ vec2 pp=vec2(atan(p.y,p.x)/PI*2., length(p)*2.-1.); p=mix(p,pp,uPolar); }
+      p=rot(length(p)*uTwist)*p;
+      float K=floor(uKaleido);
+      if(K>=2.){ float a=atan(p.y,p.x), r=length(p), s=TAU/K; a=abs(mod(a,s)-s*.5); p=r*vec2(cos(a),sin(a)); }
+      if(uMirX>.5) p.x=abs(p.x);
+      if(uMirY>.5) p.y=abs(p.y);
+      float T=floor(uTile);
+      if(T>1.) p=(fract(p*T*.5+.5)-.5)*2.;
+      p+=uWave*.3*vec2(sin(p.y*uWaveF+uTime*1.3), sin(p.x*uWaveF*1.13+uTime*1.1));
+      p+=uPan;
+
+      float t=uTime*uSpeed;
+      int pat=int(uPat+.5);
+      vec4 R;
+      if(pat>=12) R=render3D(p,t,pat);
+      else {
+        float v=pattern2D(pat,p*uScale,p,t);
+        R=vec4(v,1.,0.,0.);
+        if(uRelief>0.){
+          vec2 g=vec2(dFdx(v),dFdy(v))*uRes.y*.12*uRelief;
+          vec3 n=normalize(vec3(-clamp(g,-4.,4.),1.));
+          vec3 L=normalize(vec3(cos(uLight*PI/180.),sin(uLight*PI/180.),.9));
+          R.y=mix(1.,.3+.95*max(dot(n,L),0.),uRelief);
+          R.z=pow(max(dot(reflect(-L,n),vec3(0,0,1)),0.),24.)*uRelief*.5;
+        }
+      }
+      float pt=R.x*uPalCycles+uPalShift+uTime*uPalSpeed;
+      vec3 col=palette(pt);
+      if(pat==11) col=mix(col, video(p), uA);
+      col=col*R.y+R.z+R.w*palette(pt+.35);
+
+      int bm=int(uVBlend+.5);
+      if(uVOn>.5 && bm>0){
+        vec3 vc=video(uVBend>.5?p:p0), m;
+        if(bm==1) m=vc; else if(bm==2) m=col*vc*1.6; else if(bm==3) m=1.-(1.-col)*(1.-vc);
+        else if(bm==4) m=abs(col-vc); else m=col*smoothstep(.2,.6,luma(vc));
+        col=mix(col,m,uVAmt);
+      }
+
+      col=hueShift(col,uHue*PI/180.);
+      col=mix(vec3(luma(col)),col,uSat);
+      col=(col-.5)*uContrast+.5+uBright;
+      if(uInvert>.5) col=1.-col;
+      if(int(uPfx+.5)==5){ vec2 d=p0-uMouse; col*=mix(1.-uPStr*.85, 1.+uPStr*.8, exp(-dot(d,d)/(uPRad*uPRad))); }
+      col=clamp(col,0.,1.);
+
+      if(uFb>0.){
+        vec2 sa=vec2(uRes.x/uRes.y,1.), f=(uv-.5)*sa;
+        f=rot(uFbRot)*f/uFbZoom;
+        if(uFbMelt>0.){
+          vec2 e=1./uRes;
+          float gx=luma(texture(uPrev,uv+vec2(e.x,0)).rgb)-luma(texture(uPrev,uv-vec2(e.x,0)).rgb);
+          float gy=luma(texture(uPrev,uv+vec2(0,e.y)).rgb)-luma(texture(uPrev,uv-vec2(0,e.y)).rgb);
+          f+=vec2(-gy,gx)*uFbMelt*.04;
+        }
+        vec3 pv=hueShift(texture(uPrev,f/sa+.5).rgb, uFbHue*TAU);
+        int fm=int(uFbMode+.5);
+        if(fm==0) col=mix(col,pv,uFb);
+        else if(fm==1) col=max(col,pv*uFb);
+        else col=mix(col,pv,uFb*(1.-luma(col)));
+      }
+      o=vec4(col,1.);
+    }`;
+
+  const POST = `#version 300 es
+    precision highp float;
+    in vec2 uv; out vec4 o;
+    uniform sampler2D uScene; uniform vec2 uRes;
+    ${Object.keys(POST_U).map((n) => `uniform float ${n};`).join(" ")}
+    ${COMMON}
+    float bayer(vec2 f){ ivec2 i=ivec2(mod(f,4.)); int m[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return float(m[i.y*4+i.x])/16.; }
+    vec3 S(vec2 u){ return texture(uScene,u).rgb; }
+    float L(vec2 u){ return luma(S(u)); }
+    void main(){
+      vec2 u=uv, px=1./uRes;
+      if(uPix>1.){ vec2 g=uRes/uPix; u=(floor(u*g)+.5)/g; }
+      vec3 c;
+      if(uChroma>0.){ vec2 d=(u-.5)*uChroma*.05; c=vec3(S(u+d).r, S(u).g, S(u-d).b); } else c=S(u);
+      if(uEdge>0.){
+        float e=1.5;
+        float tl=L(u+px*vec2(-e,e)), tc=L(u+px*vec2(0,e)), tr=L(u+px*vec2(e,e)), ml=L(u+px*vec2(-e,0));
+        float mr=L(u+px*vec2(e,0)), bl=L(u+px*vec2(-e,-e)), bc=L(u+px*vec2(0,-e)), br=L(u+px*vec2(e,-e));
+        float gx=tr+2.*mr+br-tl-2.*ml-bl, gy=tl+2.*tc+tr-bl-2.*bc-br;
+        float g=clamp(length(vec2(gx,gy))*1.5,0.,1.);
+        c=mix(c, g*c/(max(max(c.r,c.g),c.b)+.05)*1.4, uEdge);
+      }
+      if(uBloom>0.){
+        vec3 b=vec3(0.);
+        for(int i=0;i<16;i++){ float fi=float(i), a=fi*2.39996;
+          vec2 off=vec2(cos(a),sin(a))*sqrt(fi+.5)*.012*vec2(uRes.y/uRes.x,1.);
+          b+=max(S(u+off)-.5,0.); }
+        c+=b/16.*uBloom*2.5;
+      }
+      if(uPost>1.){ float dd=uDither>.5?bayer(gl_FragCoord.xy)-.5:0.; float n=uPost-1.; c=floor(c*n+.5+dd)/n; }
+      if(uScan>0.) c*=1.-uScan*.45*(.5+.5*sin(gl_FragCoord.y*2.1));
+      if(uGrain>0.) c+=(hash(gl_FragCoord.xy+fract(uTime*7.)*100.)-.5)*uGrain*.25;
+      vec2 q=uv-.5; c*=1.-uVig*dot(q,q)*1.9;
+      o=vec4(clamp(c,0.,1.),1.);
+    }`;
+
+  function prog(fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ""); u[nm] = gl.getUniformLocation(p, nm); }
+    return { p, u };
+  }
+  const scene = prog(SCENE), post = prog(POST);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  function makeTarget(w, h) {
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (floatOK) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+    const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    return { tex, fbo, free() { gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); } };
+  }
+  let targets = [], cur = 0;
+
+  // ---------------------------------------------------------------- camera / picture input
+  const vid = { on: false, live: false, asp: 1, el: null, stream: null, tex: gl.createTexture() };
+  gl.bindTexture(gl.TEXTURE_2D, vid.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+  function upload(src) { gl.bindTexture(gl.TEXTURE_2D, vid.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); }
+
+  async function startCamera() {
+    if (vid.live) return true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
+      const v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.srcObject = stream;
+      await v.play();
+      Object.assign(vid, { el: v, stream, live: true, on: true, asp: v.videoWidth / v.videoHeight || 16 / 9 });
+      vidStatus(); return true;
+    } catch (e) {
+      Export.toast("No camera: " + (e.name === "NotAllowedError" ? "permission was refused" : e.message));
+      return false;
+    }
+  }
+  function stopVideo() {
+    if (vid.stream) vid.stream.getTracks().forEach((t) => t.stop());
+    Object.assign(vid, { el: null, stream: null, live: false, on: false });
+    vidStatus();
+  }
+  function usePicture(file) {
+    const img = new Image();
+    img.onload = () => {
+      if (vid.stream) vid.stream.getTracks().forEach((t) => t.stop());
+      Object.assign(vid, { el: null, stream: null, live: false, on: true, asp: img.width / img.height });
+      upload(img); URL.revokeObjectURL(img.src); vidStatus();
+      if (S.vBlend === "off" && S.pattern !== "video") setVal("vBlend", "over");
+    };
+    img.src = URL.createObjectURL(file);
+  }
+
+  // ---------------------------------------------------------------- microphone
+  const audio = { an: null, buf: null, bass: 0, mid: 0, treble: 0, loudness: 0 };
+  async function startMic() {
+    if (audio.an) return true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ac = new AudioContext();
+      audio.an = ac.createAnalyser(); audio.an.fftSize = 1024; audio.an.smoothingTimeConstant = 0.7;
+      ac.createMediaStreamSource(stream).connect(audio.an);
+      audio.buf = new Uint8Array(audio.an.frequencyBinCount);
+      Export.toast("Listening: sound now moves the sliders you picked");
+      return true;
+    } catch (e) {
+      Export.toast("No microphone: " + (e.name === "NotAllowedError" ? "permission was refused" : e.message));
+      return false;
+    }
+  }
+  function readAudio() {
+    if (!audio.an) return;
+    audio.an.getByteFrequencyData(audio.buf);
+    const avg = (a, b) => { let s = 0; for (let i = a; i < b; i++) s += audio.buf[i]; return Math.min(1, (s / (b - a) / 255) * 1.7); };
+    audio.bass = avg(1, 10); audio.mid = avg(10, 80); audio.treble = avg(80, 300); audio.loudness = avg(1, 300);
+  }
+
+  // ---------------------------------------------------------------- movers (LFOs and sound)
+  const frac = (x) => x - Math.floor(x);
+  const h1 = (n) => frac(Math.sin(n * 127.1) * 43758.5453);
+  function wave(m, t) {
+    const ph = t * m.r;
+    switch (m.s) {
+      case "sine": return Math.sin(ph * 6.2831853);
+      case "triangle": return 4 * Math.abs(frac(ph + 0.25) - 0.5) - 1;
+      case "saw": return 2 * frac(ph) - 1;
+      case "square": return frac(ph) < 0.5 ? 1 : -1;
+      case "random": { const i = Math.floor(ph), f = frac(ph), s = f * f * (3 - 2 * f); return (h1(i) * (1 - s) + h1(i + 1) * s) * 2 - 1; }
+      case "pointer x": return Math.max(-1, Math.min(1, mouse.x / (cv.width / cv.height)));
+      case "pointer y": return Math.max(-1, Math.min(1, mouse.y));
+      default: return audio[m.s] * 2; // sound: 0 when quiet, upwards only
+    }
+  }
+  function applyMovers() {
+    E = Object.assign({}, S);
+    for (const m of S.mods) {
+      const d = DEFS[m.t];
+      if (!d || !m.d) continue;
+      E[m.t] = Math.max(d.min, Math.min(d.max, E[m.t] + wave(m, clock) * m.d * (d.max - d.min) * 0.5));
+    }
+  }
+
+  // ---------------------------------------------------------------- sizing
+  let resScale = 1, autoScale = 1, cssW = 0, cssH = 0;
+  function resize() {
+    cssW = stage.clientWidth; cssH = stage.clientHeight;
+    const base = S.res === "dpr" ? Math.min(2, window.devicePixelRatio || 1) : +S.res;
+    resScale = base * (S.autoRes ? autoScale : 1);
+    const w = Math.max(16, Math.round(cssW * resScale)), h = Math.max(16, Math.round(cssH * resScale));
+    if (w === cv.width && h === cv.height && targets.length) return;
+    cv.width = w; cv.height = h;
+    targets.forEach((t) => t.free());
+    targets = [makeTarget(w, h), makeTarget(w, h)]; cur = 0;
+  }
+
+  // ---------------------------------------------------------------- drawing
+  function setUniforms(pr, table) {
+    for (const name in table) {
+      const loc = pr.u[name]; if (loc == null) continue;
+      const src = table[name];
+      gl.uniform1f(loc, typeof src === "function" ? src() : +E[src]);
+    }
+  }
+  const ripples = [];
+  function drawScene(dst, w, h, prevTex) {
+    gl.useProgram(scene.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst); gl.viewport(0, 0, w, h);
+    gl.uniform2f(scene.u.uRes, w, h);
+    setUniforms(scene, SCENE_U);
+    const pal = paletteOf(E.pal);
+    if (pal.cos) ["uPa", "uPb", "uPc", "uPd"].forEach((n, i) => gl.uniform3fv(scene.u[n], pal.cos[i]));
+    else {
+      const st = new Float32Array(15);
+      pal.stops.forEach((c, i) => st.set(hexRGB(c), i * 3));
+      gl.uniform3fv(scene.u.uStops, st);
+    }
+    const rp = new Float32Array(18).fill(-1);
+    ripples.forEach((r, i) => { rp[i * 3] = r.x; rp[i * 3 + 1] = r.y; rp[i * 3 + 2] = clock - r.t; });
+    gl.uniform3fv(scene.u.uRip, rp);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, prevTex); gl.uniform1i(scene.u.uPrev, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, vid.tex); gl.uniform1i(scene.u.uVideo, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function drawPost(srcTex, w, h) {
+    gl.useProgram(post.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+    gl.uniform2f(post.u.uRes, w, h);
+    setUniforms(post, POST_U);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcTex); gl.uniform1i(post.u.uScene, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  let time = 0, clock = 0, last = performance.now(), paused = false;
+  let fpsT = 0, fpsN = 0, fps = 60, goodSecs = 0, lastAdapt = 0;
+  const fpsEl = document.getElementById("fps");
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    clock += dt;
+    if (!paused) time += dt;
+    while (ripples.length && clock - ripples[0].t > 5) ripples.shift();
+    if (vid.live && vid.el && vid.el.readyState >= 2) { upload(vid.el); vid.asp = vid.el.videoWidth / vid.el.videoHeight || vid.asp; }
+    readAudio();
+    applyMovers();
+    drawScene(targets[1 - cur].fbo, cv.width, cv.height, targets[cur].tex);
+    cur = 1 - cur;
+    drawPost(targets[cur].tex, cv.width, cv.height);
+
+    fpsN++; fpsT += dt;
+    if (fpsT >= 1) {
+      fps = fpsN / fpsT; fpsN = 0; fpsT = 0;
+      fpsEl.textContent = `${Math.round(fps)} fps · ${cv.width}×${cv.height}`;
+      if (S.autoRes && clock - lastAdapt > 2) {
+        if (fps < 40 && autoScale > 0.3) { autoScale = Math.max(0.3, autoScale * 0.8); lastAdapt = clock; goodSecs = 0; resize(); }
+        else if (fps > 57 && autoScale < 1) { if (++goodSecs >= 4) { autoScale = Math.min(1, autoScale * 1.15); lastAdapt = clock; goodSecs = 0; resize(); } }
+        else goodSecs = 0;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- pointer, wheel, keys
+  const mouse = { x: 99, y: 99 }; // off the canvas until the pointer arrives
+  let drag = null;
+  function toP(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - r.width / 2) / (r.height / 2), y: -(e.clientY - r.top - r.height / 2) / (r.height / 2) }; }
+  const is3D = () => !!PATTERNS[patIndex(S.pattern)].d3;
+  cv.addEventListener("pointerdown", (e) => {
+    cv.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, moved: false };
+  });
+  cv.addEventListener("pointermove", (e) => {
+    Object.assign(mouse, toP(e));
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true; cv.classList.add("dragging");
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (is3D()) {
+      S.yaw -= dx * 0.008;
+      S.pitch = Math.max(-1.5, Math.min(1.5, S.pitch + dy * 0.008));
+    } else if (e.shiftKey) {
+      setVal("rot", ((S.rot + dx * 0.4 + 540) % 360) - 180);
+    } else {
+      const k = 2 / cv.getBoundingClientRect().height / S.zoom;
+      const a = (S.rot * Math.PI) / 180 + time * S.spin, c = Math.cos(a), s = Math.sin(a);
+      const px = dx * k, py = -dy * k;
+      S.panX -= c * px - s * py; S.panY -= s * px + c * py;
+    }
+    save();
+  });
+  cv.addEventListener("pointerup", (e) => {
+    if (drag && !drag.moved) { const p = toP(e); ripples.push({ x: p.x, y: p.y, t: clock }); if (ripples.length > 6) ripples.shift(); }
+    drag = null; cv.classList.remove("dragging");
+  });
+  cv.addEventListener("pointerleave", () => { if (!drag) { mouse.x = 99; mouse.y = 99; } });
+  cv.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const f = Math.exp(e.deltaY * 0.0012);
+    if (is3D()) setVal("camDist", Math.max(1.2, Math.min(8, S.camDist * f)));
+    else setVal("zoom", Math.max(0.2, Math.min(6, S.zoom / f)));
+  }, { passive: false });
+  cv.addEventListener("dblclick", () => {
+    Object.assign(S, { panX: 0, panY: 0, yaw: D.yaw, pitch: D.pitch });
+    setVal("zoom", 1); setVal("rot", 0); setVal("camDist", D.camDist);
+  });
+
+  // ---------------------------------------------------------------- state helpers
+  const C = {}; // key -> control
+  function setVal(k, v) { S[k] = v; if (C[k]) C[k].set(v); after(k); save(); }
+  function after(k) {
+    if (k === "pattern") patternUI();
+    if (k === "pal" || /^c\d$/.test(k)) palUI();
+    if (k === "res" || k === "autoRes") { autoScale = 1; resize(); }
+  }
+  let saveT;
+  function save() {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => {
+      const diff = {};
+      for (const k in S) {
+        const v = typeof S[k] === "number" ? +S[k].toFixed(4) : S[k];
+        if (JSON.stringify(v) !== JSON.stringify(D[k])) diff[k] = v;
+      }
+      history.replaceState(null, "", Object.keys(diff).length ? "#" + encodeURIComponent(JSON.stringify(diff)) : location.pathname + location.search);
+    }, 300);
+  }
+  function load(partial) {
+    S = Object.assign(clone(D), clone(partial));
+    S.mods = [0, 1, 2].map((i) => Object.assign(clone(D.mods[i]), (partial.mods || [])[i] || {}));
+    syncAll(); save();
+    if (S.pattern === "video" && !vid.on) startCamera();
+    if (S.mods.some((m) => m.t && AUDIO_SOURCES.includes(m.s))) startMic();
+  }
+  function syncAll() {
+    for (const k in C) if (k in S) C[k].set(S[k]);
+    modUI.forEach((m, i) => m.set(S.mods[i]));
+    patternUI(); palUI(); markMods(); resize();
+  }
+
+  // ---------------------------------------------------------------- recipes
+  const PRESETS = {
+    "Lava lamp": { pattern: "marble", A: 0.55, B: 0.6, speed: 0.35, scale: 1.6, pal: "Fire", palCycles: 1.2, fb: 0.6, fbZoom: 1.004, relief: 0.35, bloom: 0.4 },
+    "Rose window": { pattern: "cells", kaleido: 8, A: 0.8, B: 0.4, scale: 3, pal: "Neon", edge: 0.6, bloom: 0.5, spin: 0.05 },
+    "Warp tunnel": { pattern: "tunnel", A: 0.5, B: 0.4, speed: 0.8, pal: "Rainbow", palSpeed: 0.2, chroma: 0.4, bloom: 0.6, fb: 0.55, fbMode: "trails", fbZoom: 1.03 },
+    "Deep sea": { pattern: "clouds", A: 0.55, B: 0.7, scale: 2.2, pal: "Ocean", relief: 0.7, wave: 0.3, palCycles: 0.8, speed: 0.2 },
+    "Neon gyroid": { pattern: "gyroid", A: 0.12, B: 0.3, scale: 1.4, pal: "Neon", glow: 0.6, bloom: 0.7, orbit: 0.12, fog: 0.4 },
+    "Mandelbulb": { pattern: "bulb", A: 0.6, B: 0.3, detail: 5, pal: "Sunset", orbit: 0.08, camDist: 2.8, glow: 0.3 },
+    "Op art": { pattern: "stripes", A: 0.4, B: 0.9, scale: 4, twist: 2.5, pal: "Mono", palSpeed: 0, grain: 0.1, bloom: 0 },
+    "Arcade": { pattern: "plasma", A: 0.5, B: 0.3, pal: "Candy", pix: 8, post: 6, dither: true, scan: 0.6, chroma: 0.3 },
+    "Julia waltz": { pattern: "julia", A: 0.1, B: 0.58, detail: 5, scale: 1.2, pal: "Peach", mods: [{ t: "A", s: "sine", r: 0.05, d: 0.08 }, { t: "B", s: "triangle", r: 0.07, d: 0.06 }] },
+    "Blob party": { pattern: "blobs", A: 0.5, B: 0.6, speed: 0.7, pal: "Candy", orbit: 0.2, glow: 0.3, bloom: 0.4 },
+    "Sponge": { pattern: "sponge", A: 0.3, B: 0.5, detail: 4, pal: "Ice", orbit: 0.06, fog: 0.5, camDist: 3.2 },
+    "Woven": { pattern: "weave", A: 0.45, B: 1, scale: 6, pal: "Peach", relief: 0.8, light: 120, wave: 0.2 },
+    "Liquid light": { pattern: "rings", A: 0.4, B: 0.8, pal: "Rainbow", fb: 0.85, fbMelt: 0.8, fbHue: 0.01, bloom: 0.5 },
+    "Bloom": { pattern: "flower", A: 0.45, B: 0.4, pal: "Sunset", relief: 0.4, pfx: "magnify", pStr: 0.6 },
+    "Lattice": { pattern: "lattice", A: 0.25, B: 0.6, pal: "Toxic", fog: 0.6, orbit: 0.1, camDist: 3, bloom: 0.5 },
+    "Mirror me": { pattern: "video", A: 0.4, B: 0.3, kaleido: 6, pal: "Rainbow", palSpeed: 0.15, fb: 0.5, fbMode: "trails" },
+  };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const maybe = (p, v, off = 0) => (Math.random() < p ? v : off);
+  function surprise() {
+    const pats = PATTERNS.filter((p) => p.id !== "video");
+    const pat = pats[(Math.random() * pats.length) | 0], d3 = !!pat.d3;
+    const pals = Object.keys(PALETTES);
+    load({
+      pattern: pat.id, A: rnd(0.1, 0.9), B: rnd(0.1, 0.9), detail: Math.round(rnd(3, 6)), speed: rnd(0.15, 0.9),
+      scale: d3 ? rnd(1, 2) : rnd(1, 4.5), rot: Math.round(rnd(-180, 180)), spin: maybe(0.4, rnd(-0.15, 0.15)),
+      kaleido: maybe(0.45, Math.round(rnd(3, 12))), tile: maybe(0.12, Math.round(rnd(2, 4)), 1),
+      polar: maybe(0.2, rnd(0.3, 1)), twist: maybe(0.3, rnd(-2, 2)), wave: maybe(0.3, rnd(0.1, 0.8)), waveF: rnd(1, 6),
+      bulge: maybe(0.2, rnd(-0.6, 0.6)), mirX: Math.random() < 0.15,
+      pal: pals[(Math.random() * pals.length) | 0], palCycles: rnd(0.5, 2.5), palShift: Math.random(), palSpeed: rnd(-0.1, 0.25),
+      sat: rnd(0.85, 1.35), contrast: rnd(0.95, 1.3), relief: maybe(0.35, rnd(0.3, 0.9)), light: Math.round(rnd(0, 360)),
+      orbit: rnd(-0.25, 0.25), glow: rnd(0, 0.6), fog: rnd(0.1, 0.6), camDist: rnd(2.6, 4.2),
+      fb: maybe(0.4, rnd(0.3, 0.9)), fbMode: FB_MODES[(Math.random() * 3) | 0], fbZoom: rnd(0.99, 1.03), fbRot: maybe(0.4, rnd(-0.02, 0.02)),
+      fbHue: maybe(0.3, rnd(-0.01, 0.01)), fbMelt: maybe(0.2, rnd(0.2, 0.9)),
+      bloom: rnd(0.1, 0.7), chroma: maybe(0.3, rnd(0.1, 0.5)), edge: maybe(0.15, rnd(0.3, 0.8)),
+      grain: rnd(0.02, 0.1), vig: rnd(0.2, 0.5), scan: maybe(0.08, 0.5), post: maybe(0.08, Math.round(rnd(4, 8))),
+      // keep what the visitor set up for input and display
+      vBlend: S.vBlend, vMirror: S.vMirror, vBend: S.vBend, vAmt: S.vAmt, vWarp: S.vWarp, pfx: S.pfx, pStr: S.pStr, pRad: S.pRad,
+      ripple: S.ripple, res: S.res, autoRes: S.autoRes, mods: S.mods,
+    });
+  }
+  function mutate() {
+    for (const sec of ["pattern", "space", "colour", "feedback"]) {
+      for (const k of ORDER[sec]) {
+        if (Math.random() < 0.5) continue;
+        const d = DEFS[k];
+        const v = Math.max(d.min, Math.min(d.max, S[k] + (Math.random() * 2 - 1) * (d.max - d.min) * 0.08));
+        S[k] = d.step >= 1 ? Math.round(v) : v;
+      }
+    }
+    syncAll(); save();
+  }
+
+  // ---------------------------------------------------------------- the control panel
+  function slider(sec, k) {
+    const d = DEFS[k];
+    C[k] = UI.slider(sec, { label: d.label, min: d.min, max: d.max, step: d.step, value: S[k], fmt: d.fmt, onInput: (v) => { S[k] = v; save(); } });
+  }
+  function toggle(sec, k, label) { C[k] = UI.toggle(sec, { label, value: S[k], onToggle: (v) => { S[k] = v; after(k); save(); } }); }
+  function choice(sec, k, label, options) {
+    C[k] = UI.choice(sec, { label, options: options.map((o) => ({ value: o, label: o[0].toUpperCase() + o.slice(1) })), value: S[k], onPick: (v) => { S[k] = v; after(k); save(); } });
+  }
+
+  const recipes = UI.section(panel, "Recipes");
+  recipes.classList.add("recipes");
+  UI.buttons(recipes, Object.keys(PRESETS).map((n) => [n, () => load(PRESETS[n])]));
+  UI.buttons(recipes, [["Surprise me (R)", surprise, "primary"], ["Mutate (M)", mutate, "on"], ["Start over", () => load({})]]);
+
+  const secPat = UI.section(panel, "Pattern", { fold: true });
+  const pickPat = (v) => { S.pattern = v; flatRow.set(v); solidRow.set(v); after("pattern"); save(); if (v === "video" && !vid.on) startCamera(); };
+  const flatRow = UI.choice(secPat, { label: "Flat", options: PATTERNS.filter((p) => !p.d3).map((p) => ({ value: p.id, label: p.name })), value: S.pattern, onPick: pickPat });
+  const solidRow = UI.choice(secPat, { label: "Solid (3D: drag to orbit)", options: PATTERNS.filter((p) => p.d3).map((p) => ({ value: p.id, label: p.name })), value: S.pattern, onPick: pickPat });
+  C.pattern = { set(v) { flatRow.set(v); solidRow.set(v); } };
+  ORDER.pattern.forEach((k) => slider(secPat, k));
+
+  const secSpace = UI.section(panel, "Space", { fold: true });
+  ORDER.space.forEach((k) => slider(secSpace, k));
+  const mirRow = UI.el("div", "row"); secSpace.appendChild(mirRow);
+  toggle(mirRow, "mirX", "Mirror left-right"); toggle(mirRow, "mirY", "Mirror top-bottom");
+  secSpace.appendChild(UI.el("p", "note", "Drag the picture to slide the pattern, Shift-drag to turn it, scroll to zoom."));
+
+  const secCol = UI.section(panel, "Colour", { fold: true });
+  const swatches = {};
+  for (const n of [...Object.keys(PALETTES), "Custom"]) swatches[n] = swatchCols(n);
+  const palRow = UI.swatches(secCol, { palettes: swatches, value: S.pal, onPick: (v) => { S.pal = v; after("pal"); save(); } });
+  C.pal = palRow;
+  const cols = UI.el("div", "colours"); secCol.appendChild(cols);
+  for (const k of ["c1", "c2", "c3"]) C[k] = UI.color(cols, { value: S[k], onPick: (v) => { S[k] = v; setVal("pal", "Custom"); after(k); } });
+  cols.appendChild(UI.el("span", "note", "your own colours"));
+  ORDER.colour.forEach((k) => slider(secCol, k));
+  toggle(secCol, "invert", "Invert");
+
+  const sec3D = UI.section(panel, "Solid camera", { fold: true });
+  ORDER.solid.forEach((k) => slider(sec3D, k));
+  sec3D.appendChild(UI.el("p", "note", "Drag to orbit, scroll to move closer. The Detail slider trades speed for sharpness."));
+
+  const secFb = UI.section(panel, "Feedback", { closed: true });
+  secFb.appendChild(UI.el("p", "note", "Each frame is painted over the last one, slightly zoomed and turned: trails, tunnels and smears."));
+  choice(secFb, "fbMode", "Mix", FB_MODES);
+  ORDER.feedback.forEach((k) => slider(secFb, k));
+
+  const secFx = UI.section(panel, "Effects", { closed: true });
+  ORDER.effects.forEach((k) => slider(secFx, k));
+  toggle(secFx, "dither", "Dither the posterized colours");
+
+  const secVid = UI.section(panel, "Camera and pictures", { closed: true });
+  const vidStatusEl = UI.el("p", "status");
+  const file = UI.el("input"); file.type = "file"; file.accept = "image/*"; file.hidden = true;
+  file.onchange = () => { if (file.files[0]) usePicture(file.files[0]); file.value = ""; };
+  secVid.appendChild(file);
+  UI.buttons(secVid, [
+    ["Start camera", async () => { if (await startCamera()) { if (S.vBlend === "off" && S.pattern !== "video") setVal("vBlend", "over"); } }, "on"],
+    ["Use a picture…", () => file.click()],
+    ["Stop", stopVideo],
+  ]);
+  secVid.appendChild(vidStatusEl);
+  function vidStatus() { vidStatusEl.textContent = vid.live ? "Camera is on. Nothing leaves this page." : vid.on ? "Using your picture." : "No camera or picture yet. Choose the Camera pattern, or layer the picture over any pattern below."; }
+  choice(secVid, "vBlend", "Layer over the pattern", V_BLENDS);
+  slider(secVid, "vAmt"); slider(secVid, "vWarp");
+  toggle(secVid, "vBend", "Bend the picture with Space too"); toggle(secVid, "vMirror", "Mirror the camera");
+
+  const secPtr = UI.section(panel, "Pointer", { closed: true });
+  choice(secPtr, "pfx", "Hovering does", PFX);
+  ORDER.pointer.forEach((k) => slider(secPtr, k));
+
+  const secMod = UI.section(panel, "Movers", { closed: true });
+  secMod.appendChild(UI.el("p", "note", "Make any slider move by itself, follow the pointer, or dance to sound from your microphone. Moving sliders get a ∿."));
+  const targetOpts = [{ value: "", label: "— nothing —" }, ...Object.values(DEFS).map((d) => ({ value: d.key, label: `${d.sec[0].toUpperCase() + d.sec.slice(1)}: ${d.label}` }))];
+  const modUI = S.mods.map((_, i) => {
+    const box = UI.el("div", "mod-slot"); secMod.appendChild(box);
+    const m = () => S.mods[i];
+    const tgt = UI.select(box, { label: `Mover ${i + 1}`, options: targetOpts, value: m().t, onPick: (v) => { m().t = v; markMods(); save(); } });
+    const src = UI.select(box, { label: "Moved by", options: MOD_SOURCES, value: m().s, onPick: (v) => { m().s = v; if (AUDIO_SOURCES.includes(v)) startMic(); save(); } });
+    const rate = UI.slider(box, { label: "Rate", min: 0.01, max: 2, step: 0.01, value: m().r, fmt: (v) => v.toFixed(2) + " Hz", onInput: (v) => { m().r = v; save(); } });
+    const depth = UI.slider(box, { label: "Amount", min: 0, max: 1, step: 0.01, value: m().d, fmt: pct, onInput: (v) => { m().d = v; save(); } });
+    return { set(o) { tgt.set(o.t); src.set(o.s); rate.set(o.r); depth.set(o.d); } };
+  });
+  function markMods() {
+    for (const k in DEFS) if (C[k] && C[k].el) C[k].el.classList.toggle("mod", S.mods.some((m) => m.t === k && m.d > 0));
+  }
+
+  const secDisp = UI.section(panel, "Display", { closed: true });
+  choice(secDisp, "res", "Resolution", ["0.5", "0.75", "1", "dpr"]);
+  C.res.el.querySelectorAll("button").forEach((b) => (b.textContent = { "0.5": "Low", "0.75": "Medium", "1": "Normal", dpr: "Sharp" }[b.dataset.v]));
+  toggle(secDisp, "autoRes", "Lower the resolution when it gets slow");
+
+  let rec = null;
+  const exp = UI.exporter(panel, {
+    sizes: [{ label: "Screen", n: 0 }, { label: "1080p", n: 1920 }, { label: "4K", n: 3840 }],
+    formats: [
+      ["PNG", (z) => savePNG(z.n)],
+      ["Record clip", () => toggleRecord()],
+      ["Copy link", copyLink],
+    ],
+    note: "The link holds every setting, so whoever opens it sees your shader. Clips record up to 30 seconds as WebM video.",
+  });
+  const recBtn = [...exp.querySelectorAll("button")].find((b) => b.textContent === "Record clip");
+
+  function savePNG(n) {
+    const name = `pixel-alchemy-${Export.stamp()}.png`;
+    if (!n) return Export.canvas(cv, name);
+    const max = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_VIEWPORT_DIMS)[0]);
+    const W = Math.min(max, n), H = Math.min(max, Math.round((W * cssH) / cssW));
+    const old = [cv.width, cv.height], tmp = makeTarget(W, H);
+    cv.width = W; cv.height = H;
+    applyMovers();
+    drawScene(tmp.fbo, W, H, targets[cur].tex);
+    drawPost(tmp.tex, W, H);
+    cv.toBlob((b) => Export.blob(b, name), "image/png");
+    tmp.free();
+    [cv.width, cv.height] = old;
+  }
+  function toggleRecord() {
+    if (rec) { rec.stop(); return; }
+    if (!window.MediaRecorder || !cv.captureStream) return Export.toast("This browser can't record the canvas");
+    const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+    const chunks = [];
+    rec = new MediaRecorder(cv.captureStream(60), { mimeType: mime, videoBitsPerSecond: 16e6 });
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      Export.blob(new Blob(chunks, { type: mime }), `pixel-alchemy-${Export.stamp()}.${mime.includes("mp4") ? "mp4" : "webm"}`);
+      rec = null; clearTimeout(recBtn._t); recBtn.textContent = "Record clip"; recBtn.classList.remove("rec");
+    };
+    rec.start();
+    recBtn.textContent = "■ Stop recording"; recBtn.classList.add("rec");
+    recBtn._t = setTimeout(() => rec && rec.stop(), 30000);
+  }
+  function copyLink() {
+    clearTimeout(saveT); save();
+    setTimeout(() => navigator.clipboard.writeText(location.href).then(() => Export.toast("Link copied"), () => Export.toast("Copy the address bar to share")), 350);
+  }
+
+  // Pattern-specific labels and which sections make sense.
+  function patternUI() {
+    const P = PATTERNS[patIndex(S.pattern)];
+    C.A.label(P.A); C.B.label(P.B); C.detail.label(P.D);
+    sec3D.style.display = P.d3 ? "" : "none";
+    C.relief.el.style.display = P.d3 ? "none" : "";
+    cv.style.cursor = "";
+  }
+  function palUI() {
+    const b = C.pal.el.querySelector('[data-v="Custom"]');
+    if (b) b.style.background = `linear-gradient(135deg, ${[S.c1, S.c2, S.c3].join(",")})`;
+  }
+
+  // ---------------------------------------------------------------- buttons on the stage, keys
+  const $ = (id) => document.getElementById(id);
+  function togglePause() { paused = !paused; $("b-pause").textContent = paused ? "Play" : "Pause"; $("b-pause").classList.toggle("on", paused); }
+  function toggleWide() { document.body.classList.toggle("wide"); $("b-wide").textContent = document.body.classList.contains("wide") ? "Show panel" : "Hide panel"; setTimeout(resize, 30); }
+  function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen && stage.requestFullscreen(); }
+  $("b-pause").onclick = togglePause; $("b-wide").onclick = toggleWide; $("b-full").onclick = toggleFull;
+  document.addEventListener("fullscreenchange", () => setTimeout(resize, 50));
+  window.addEventListener("keydown", (e) => {
+    if (e.target.closest("input, select, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === " ") { e.preventDefault(); togglePause(); }
+    else if (k === "r") surprise();
+    else if (k === "m") mutate();
+    else if (k === "h") toggleWide();
+    else if (k === "f") toggleFull();
+    else if (k === "s") savePNG(0);
+  });
+
+  UI.onResize(resize);
+  vidStatus();
+  let start = {};
+  try { if (location.hash.length > 1) start = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch (e) { start = {}; }
+  load(Object.keys(start).length ? start : PRESETS["Lava lamp"]);
+  requestAnimationFrame((t) => { last = t; frame(t); });
+})();
+</script>
+</body>
+</html>

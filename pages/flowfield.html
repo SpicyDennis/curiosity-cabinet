@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <script src="../assets/pages.js"></script>
   <script src="../assets/site.js"></script>
+  <script src="../assets/tweaks.js"></script>
   <style>
     body { --accent: #7cc4ff; background: #05060a; }
     .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
@@ -70,42 +71,45 @@
     Neon: ["#ff2fa6", "#8a3bff", "#00d4ff", "#4dffb8", "#fff04d"],
   };
   const WEATHER = { Calm: { scale: 0.0016, speed: 1.1, drift: 0.0006 }, Breeze: { scale: 0.003, speed: 1.6, drift: 0.0012 }, Storm: { scale: 0.006, speed: 2.4, drift: 0.003 } };
-  let pal = "Glacier", wx = WEATHER.Breeze, fadeOn = true, t = 0;
+  let pal = "Glacier", wx = Object.assign({}, WEATHER.Breeze), fadeOn = true, t = 0;
+  // Everything the Settings drawer can change.
+  const K = { count: 1, turb: 3, fade: 0.035, width: 1.1, alpha: 0.55, life: 1, whirl: 3.2, reach: 160, spin: 1, attract: 0.15 };
   let W = 0, H = 0, dpr = 1, parts = [];
   const mouse = { x: -1e9, y: -1e9, down: false, moved: 0 };
 
-  function spawn(p) { p.x = Math.random() * W; p.y = Math.random() * H; p.life = 80 + Math.random() * 220; return p; }
+  function spawn(p) { p.x = Math.random() * W; p.y = Math.random() * H; p.life = (80 + Math.random() * 220) * K.life; return p; }
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
-    const n = Math.min(9000, Math.round((W * H) / (220 * dpr * dpr)));
+    const n = Math.min(30000, Math.round(((W * H) / (220 * dpr * dpr)) * K.count));
     parts = Array.from({ length: n }, (_, i) => spawn({ c: i % 5 }));
     clear();
   }
   function clear() { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#05060a"; ctx.fillRect(0, 0, W, H); }
 
   function frame() {
-    if (fadeOn) { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(5,6,10,0.035)"; ctx.fillRect(0, 0, W, H); }
+    if (fadeOn) { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = `rgba(5,6,10,${K.fade})`; ctx.fillRect(0, 0, W, H); }
     ctx.globalCompositeOperation = "lighter";
-    ctx.lineWidth = 1.1 * dpr; ctx.lineCap = "round";
+    ctx.lineWidth = K.width * dpr; ctx.lineCap = "round";
     const cols = PALETTES[pal], paths = cols.map(() => new Path2D());
-    const sc = wx.scale / dpr, sp = wx.speed * dpr, R = 160 * dpr, swirl = mouse.down ? 7 : 3.2;
+    const sc = wx.scale / dpr, sp = wx.speed * dpr, R = K.reach * dpr, swirl = (mouse.down ? K.whirl * 2.2 : K.whirl) * K.spin;
     const active = performance.now() - mouse.moved < 1500 || mouse.down;
     for (const p of parts) {
-      const a = noise(p.x * sc, p.y * sc, t) * Math.PI * 3;
+      const a = noise(p.x * sc, p.y * sc, t) * Math.PI * K.turb;
       let vx = Math.cos(a) * sp, vy = Math.sin(a) * sp;
       if (active) {
         const dx = p.x - mouse.x, dy = p.y - mouse.y, d2 = dx * dx + dy * dy;
         if (d2 < R * R) {
           const d = Math.sqrt(d2) + 1, f = (1 - d / R) * swirl * dpr;
-          vx += (-dy / d) * f - (dx / d) * f * 0.15; vy += (dx / d) * f - (dy / d) * f * 0.15;
+          const pull = Math.abs(f) * K.attract;
+          vx += (-dy / d) * f - (dx / d) * pull; vy += (dx / d) * f - (dy / d) * pull;
         }
       }
       const path = paths[p.c];
       path.moveTo(p.x, p.y); p.x += vx; p.y += vy; path.lineTo(p.x, p.y);
       if (--p.life < 0 || p.x < 0 || p.y < 0 || p.x > W || p.y > H) spawn(p);
     }
-    cols.forEach((c, i) => { ctx.strokeStyle = c; ctx.globalAlpha = fadeOn ? 0.55 : 0.18; ctx.stroke(paths[i]); });
+    cols.forEach((c, i) => { ctx.strokeStyle = c; ctx.globalAlpha = fadeOn ? K.alpha : K.alpha / 3; ctx.stroke(paths[i]); });
     ctx.globalAlpha = 1;
     t += wx.drift;
     requestAnimationFrame(frame);
@@ -117,12 +121,37 @@
   cv.addEventListener("pointerleave", () => { mouse.x = mouse.y = -1e9; });
 
   $("weather").innerHTML = Object.keys(WEATHER).map((n) => `<button class="${n === "Breeze" ? "on" : ""}">${n}</button>`).join("");
-  $("weather").addEventListener("click", (e) => { const w = WEATHER[e.target.textContent]; if (!w) return; wx = w; [...$("weather").children].forEach((b) => b.classList.toggle("on", b === e.target)); });
+  $("weather").addEventListener("click", (e) => {
+    const w = WEATHER[e.target.textContent]; if (!w) return;
+    Object.assign(wx, w); ctl.scale.set(wx.scale * 1000); ctl.speed.set(wx.speed); ctl.drift.set(wx.drift * 1000);
+    [...$("weather").children].forEach((b) => b.classList.toggle("on", b === e.target));
+  });
+  const offWeather = () => [...$("weather").children].forEach((b) => b.classList.remove("on"));
   $("palettes").innerHTML = Object.keys(PALETTES).map((n) => `<button class="sw" title="${n}" data-n="${n}" style="background:${PALETTES[n][2]}"></button>`).join("");
   $("palettes").addEventListener("click", (e) => { const n = e.target.dataset.n; if (n) { pal = n; document.body.style.setProperty("--accent", PALETTES[n][2]); } });
   $("trail").onclick = () => { fadeOn = !fadeOn; $("trail").textContent = fadeOn ? "Trails fade" : "Trails stay"; $("trail").classList.toggle("on", !fadeOn); if (!fadeOn) clear(); };
   $("clear").onclick = clear;
   $("save").onclick = () => cv.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "wind-ink.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
+
+  const tw = Tweaks.make(document.querySelector(".stage"));
+  const ctl = {};
+  tw.section("Wind");
+  ctl.scale = tw.slider({ label: "Gust size", min: 0.6, max: 12, step: 0.1, value: wx.scale * 1000, fmt: (v) => (12.6 - v).toFixed(1), onInput: (v) => { wx.scale = v / 1000; offWeather(); } });
+  ctl.speed = tw.slider({ label: "Speed", min: 0.2, max: 6, step: 0.1, value: wx.speed, fmt: (v) => v.toFixed(1), onInput: (v) => { wx.speed = v; offWeather(); } });
+  ctl.drift = tw.slider({ label: "How fast the wind changes", min: 0, max: 8, step: 0.1, value: wx.drift * 1000, fmt: (v) => v.toFixed(1), onInput: (v) => { wx.drift = v / 1000; offWeather(); } });
+  tw.slider({ label: "Turbulence", min: 0.5, max: 10, step: 0.1, value: K.turb, fmt: (v) => v.toFixed(1), onInput: (v) => (K.turb = v) });
+  tw.section("Ink");
+  tw.slider({ label: "Specks", min: 0.2, max: 3, step: 0.1, value: K.count, fmt: (v) => Math.round(v * 100) + "%", onChange: (v) => { K.count = v; resize(); } });
+  tw.slider({ label: "Trail length", min: 0.005, max: 0.25, step: 0.005, value: K.fade, fmt: (v) => Math.round(1 / v) + " frames", onInput: (v) => (K.fade = v) });
+  tw.slider({ label: "Line width", min: 0.3, max: 5, step: 0.1, value: K.width, fmt: (v) => v.toFixed(1), onInput: (v) => (K.width = v) });
+  tw.slider({ label: "Brightness", min: 0.05, max: 1, step: 0.01, value: K.alpha, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (K.alpha = v) });
+  tw.slider({ label: "Speck lifetime", min: 0.2, max: 4, step: 0.1, value: K.life, fmt: (v) => v.toFixed(1) + "×", onInput: (v) => (K.life = v) });
+  tw.section("Your whirlpool");
+  tw.slider({ label: "Strength", min: 0, max: 12, step: 0.1, value: K.whirl, fmt: (v) => v.toFixed(1), onInput: (v) => (K.whirl = v) });
+  tw.slider({ label: "Size", min: 30, max: 500, step: 5, value: K.reach, fmt: (v) => v + " px", onInput: (v) => (K.reach = v) });
+  tw.slider({ label: "Pull in (+) or push out (−)", min: -1, max: 1, step: 0.05, value: K.attract, fmt: (v) => v.toFixed(2), onInput: (v) => (K.attract = v) });
+  tw.toggle({ label: "Spin the other way", value: false, onToggle: (v) => (K.spin = v ? -1 : 1) });
+  tw.buttons([["New wind", reseed]]);
 
   let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
   reseed(); resize(); requestAnimationFrame(frame);

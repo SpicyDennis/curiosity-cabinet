@@ -14,6 +14,7 @@ assets/site.js      shared top bar + wing tiles, gallery, search and tag filters
 assets/site.css     shared look
 assets/studio.js    Studio kit: control-panel builder (UI) and file export (Export)
 assets/studio.css   Studio layout: stage on the left, control panel on the right
+assets/tweaks.js    fold-out Settings drawer for full-screen exhibits (styles in site.css)
 assets/version.js   release stamp ("dev" locally; rewritten on deploy)
 .github/workflows/release.yml  deploys to GitHub Pages when a release is published
 pages/_template.html  starting point for a new page
@@ -50,9 +51,14 @@ The site is split into four wings, listed in `window.WINGS` in `assets/pages.js`
 - **Stories**: explainers about scale, time, probability and perception.
 
 To build a Studio page, load `assets/studio.css` and `assets/studio.js`, put a canvas in `.studio-stage`
-and controls in `.studio-panel` with `UI.slider`, `UI.choice`, `UI.swatches` and `UI.toggle`, and finish
+and controls in `.studio-panel` with `UI.slider`, `UI.choice`, `UI.select`, `UI.swatches`, `UI.color` and `UI.toggle`
+(`UI.section(panel, title, { fold: true })` makes a group that folds), and finish
 with `UI.exporter`, whose buttons call `Export.render` (PNG at any size), `Export.svg`, `Export.wav` or `Export.text`.
 `pages/spirograph.html` is a compact example.
+
+Full-screen exhibits get extra knobs from `assets/tweaks.js`: `Tweaks.make(stage)` adds a "Settings" button and a
+drawer, filled with `tw.section`, `tw.slider`, `tw.toggle`, `tw.choice`, `tw.color` and `tw.buttons`.
+Pass `{ top, bottom }` to keep it clear of a page's own title or controls, or `{ inline: true }` to place it in a side panel.
 
 ## Releasing
 
@@ -72,6 +78,7 @@ You can also publish one from the repo's **Releases** page, or re-run the deploy
 
 ### Studio (make and export)
 
+- **Pixel Alchemy** (`pages/shaders.html`): a no-code shader builder. 12 flat and 5 ray-marched 3D patterns, kaleidoscope, polar, twist and fisheye space, palettes or your own colours, feedback trails, bloom, neon edges, posterize and scanlines; your camera or a picture as a pattern, layer or warp; pointer effects; "movers" that animate any slider from LFOs, the pointer or the microphone; 16 recipes, Surprise and Mutate; PNG up to 4K, WebM clips, and a link that holds every setting.
 - **Gear Garden** (`pages/spirograph.html`): layered spirograph rosettes; PNG up to 4096² and SVG for plotters.
 - **Mirror Paint** (`pages/kaleidoscope.html`): draw with 1–24-fold mirror symmetry; PNG or transparent PNG.
 - **Tile Loom** (`pages/truchet.html`): Truchet tiles in five styles; click to turn tiles; PNG and SVG.
@@ -84,6 +91,10 @@ You can also publish one from the repo's **Releases** page, or re-run the deploy
 - **Type Mirror** (`pages/ascii.html`): ASCII art from a photo, your camera or a spinning planet; PNG, TXT, HTML.
 
 ### Earlier exhibits
+
+Turing Patterns, A Map of Worlds, Murmuration, Wind Ink, Circles All the Way Down, Harmonograph, Ripple Tank,
+Strange Attractors, Sand Song, The Butterfly Machine and Powder Box each have a ⚙ Settings drawer that exposes
+the simulation's own constants: feed and kill rates, the three flocking rules, gravity and masses, wave speed, fire spread and more.
 
 - **Turing Patterns** (`pages/reaction.html`) — Gray-Scott reaction-diffusion on the GPU; presets for coral, mitosis, mazes and more; paint chemical in with the mouse.
 - **Night Drive** (`pages/nightdrive.html`) — synthwave road with a striped sun and neon mountains; steer with arrows or mouse; a generated synth band plays along.
