@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>256 Little Universes · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    /* A paper-and-ink room in a dark museum. */
+    body { --accent: #d9482b; --paper: #f2ead8; --ink: #1c1a16; --faint: #8b8170; background: var(--paper); color: var(--ink); }
+    main { max-width: 1100px; margin: 0 auto; padding: 40px 24px 56px; }
+    header.top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 32px; margin-bottom: 22px; }
+    h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; font-size: clamp(34px, 5vw, 54px); margin: 0; letter-spacing: -0.02em; line-height: 1; }
+    h1 em { color: var(--accent); }
+    .sub { color: var(--faint); margin: 0; font-size: 15px; flex: 1 1 260px; }
+
+    .rulebar { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; padding: 18px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid #cfc4ad; }
+    .num { font-family: Georgia, serif; font-size: 46px; line-height: 1; min-width: 150px; }
+    .num small { font-size: 14px; color: var(--faint); font-family: var(--font); display: block; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 4px; }
+    .tiles { display: flex; gap: 10px; flex-wrap: wrap; }
+    .tile { display: grid; grid-template-columns: repeat(3, 12px); gap: 2px; padding: 6px; cursor: pointer; border-radius: 6px; border: 1px solid transparent; }
+    .tile:hover { border-color: #cfc4ad; background: #ebe1cb; }
+    .tile b { width: 12px; height: 12px; border: 1px solid var(--ink); }
+    .tile b.on { background: var(--ink); }
+    .tile b.out { grid-column: 2; margin-top: 3px; border-color: var(--accent); }
+    .tile b.out.on { background: var(--accent); }
+    .tile span { grid-column: 1 / 4; text-align: center; font: 10px var(--mono); color: var(--faint); margin-top: 3px; }
+
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0; font-size: 13px; color: var(--faint); }
+    .presets button, .ctrls button {
+      background: transparent; border: 1px solid var(--ink); color: var(--ink); border-radius: 999px;
+      padding: 5px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .presets button:hover, .ctrls button:hover { background: var(--ink); color: var(--paper); }
+    .presets button.on { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+    .presets .why { margin-left: 8px; font-style: italic; font-family: Georgia, serif; font-size: 15px; color: var(--ink); }
+
+    .sheet { position: relative; height: 62vh; min-height: 360px; border: 1px solid var(--ink); background: var(--paper); box-shadow: 6px 6px 0 #00000014; }
+    canvas#ca { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+    .ctrls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-top: 14px; font-size: 13px; color: var(--faint); }
+    .ctrls label { display: flex; gap: 8px; align-items: center; }
+    .ctrls input { accent-color: var(--accent); }
+    .ctrls .sp { flex: 1; }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <h1>256 Little <em>Universes</em></h1>
+      <p class="sub">A row of cells. Each looks at itself and its two neighbours, then follows one of 256 possible rulebooks. Click the red squares to rewrite the rule.</p>
+    </header>
+
+    <div class="rulebar">
+      <div class="num"><small>Rule</small><span id="ruleNum">110</span></div>
+      <div class="tiles" id="tiles"></div>
+    </div>
+
+    <div class="presets" id="presets"></div>
+
+    <div class="sheet"><canvas id="ca"></canvas></div>
+
+    <div class="ctrls">
+      <button id="single">One cell</button>
+      <button id="random">Random row</button>
+      <button id="dice">Random rule</button>
+      <span class="sp"></span>
+      <label>Cell <input type="range" id="cell" min="1" max="8" value="3"></label>
+      <label>Speed <input type="range" id="speed" min="1" max="12" value="4"></label>
+      <button id="pause">Pause</button>
+    </div>
+  </main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PRESETS = [
+    [30, "Pure chaos from one cell; once used as a random number generator."],
+    [110, "Proven able to compute anything a computer can."],
+    [90, "Pascal's triangle, mod 2: a Sierpiński fractal."],
+    [184, "Traffic. Cars move right if the road ahead is clear."],
+    [73, "Walls and rooms."],
+    [45, "Lopsided noise."],
+    [150, "Another fractal, denser."],
+    [18, "Fractal that eats noise."],
+  ];
+  const cv = $("ca"), ctx = cv.getContext("2d");
+  const INK = [28, 26, 22], RED = [217, 72, 43], PAPER = [242, 234, 216];
+  let rule = 110, cell = 3, W = 0, H = 0, cols = 0, row = null, y = 0, paused = false, seed = "single";
+
+  function drawTiles() {
+    let html = "";
+    for (let k = 7; k >= 0; k--) {
+      const bits = [4, 2, 1].map((b) => (k & b ? "on" : ""));
+      const out = (rule >> k) & 1;
+      html += `<div class="tile" data-k="${k}" title="neighbourhood ${k.toString(2).padStart(3, "0")}">
+        ${bits.map((c) => `<b class="${c}"></b>`).join("")}<b class="out ${out ? "on" : ""}"></b><span>${out}</span></div>`;
+    }
+    $("tiles").innerHTML = html;
+    $("ruleNum").textContent = rule;
+    const p = PRESETS.find((p) => p[0] === rule);
+    $("presets").innerHTML = "Try: " + PRESETS.map(([r]) => `<button data-r="${r}" class="${r === rule ? "on" : ""}">${r}</button>`).join("")
+      + (p ? `<span class="why">${p[1]}</span>` : "");
+  }
+
+  function setRule(r) { rule = r; drawTiles(); restart(); }
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.round(cv.clientWidth * dpr); H = Math.round(cv.clientHeight * dpr);
+    cv.width = W; cv.height = H;
+    restart();
+  }
+
+  function restart() {
+    cell = +$("cell").value * Math.min(2, window.devicePixelRatio || 1);
+    cols = Math.ceil(W / cell);
+    row = new Uint8Array(cols);
+    if (seed === "single") row[cols >> 1] = 1;
+    else for (let i = 0; i < cols; i++) row[i] = Math.random() < 0.5 ? 1 : 0;
+    ctx.fillStyle = `rgb(${PAPER})`; ctx.fillRect(0, 0, W, H);
+    y = 0;
+    paint(row, y);
+  }
+
+  function paint(r, yy) {
+    const c = rule === 184 ? RED : INK;
+    ctx.fillStyle = `rgb(${PAPER})`; ctx.fillRect(0, yy, W, cell);
+    ctx.fillStyle = `rgb(${c})`;
+    for (let i = 0; i < cols; i++) if (r[i]) ctx.fillRect(i * cell, yy, cell, cell);
+  }
+
+  function next() {
+    const nr = new Uint8Array(cols);
+    for (let i = 0; i < cols; i++) {
+      const l = row[(i - 1 + cols) % cols], c = row[i], r = row[(i + 1) % cols];
+      nr[i] = (rule >> ((l << 2) | (c << 1) | r)) & 1;
+    }
+    row = nr;
+    if (y + cell * 2 <= H) y += cell;
+    else ctx.drawImage(cv, 0, -cell); // sheet full: scroll the paper up one row
+    paint(row, y);
+  }
+
+  $("tiles").addEventListener("click", (e) => {
+    const t = e.target.closest(".tile");
+    if (t) setRule(rule ^ (1 << +t.dataset.k));
+  });
+  $("presets").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setRule(+b.dataset.r); });
+  $("single").addEventListener("click", () => { seed = "single"; restart(); });
+  $("random").addEventListener("click", () => { seed = "random"; restart(); });
+  $("dice").addEventListener("click", () => setRule((Math.random() * 256) | 0));
+  $("cell").addEventListener("input", restart);
+  $("pause").addEventListener("click", () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; });
+
+  const q = +new URLSearchParams(location.search).get("rule");
+  if (q >= 0 && q < 256 && location.search.includes("rule")) rule = q | 0;
+  drawTiles();
+  window.addEventListener("resize", resize);
+  resize();
+  (function frame() {
+    if (!paused) for (let s = 0; s < +$("speed").value; s++) next();
+    requestAnimationFrame(frame);
+  })();
+})();
+</script>
+</body>
+</html>

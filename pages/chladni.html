@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sand Song · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ffd166; }
+    .wrap {
+      max-width: 1100px; margin: 0 auto; padding: 36px 24px 56px;
+      display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: start;
+    }
+    .plate-box {
+      position: relative; aspect-ratio: 1; width: 100%; max-height: 78vh; justify-self: center;
+      border-radius: 6px; overflow: hidden;
+      box-shadow: 0 0 0 1px #2b2f3a, 0 30px 80px -20px rgba(0,0,0,.8), inset 0 0 0 1px #ffffff10;
+      background: radial-gradient(circle at 30% 25%, #2a2f3b, #12151c 75%);
+      cursor: pointer;
+    }
+    .plate-box::after {
+      content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px;
+      transform: translate(-50%, -50%); border-radius: 50%;
+      background: radial-gradient(circle, #555c6c, #1c1f27); box-shadow: 0 0 0 3px #0008;
+      pointer-events: none;
+    }
+    canvas#plate { width: 100%; height: 100%; display: block; }
+
+    aside h1 { margin: 0 0 4px; font-size: 38px; letter-spacing: -0.02em; line-height: 1.05; }
+    aside .sub { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+    .freq {
+      font-family: var(--mono); font-size: 34px; color: var(--accent);
+      display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px;
+    }
+    .freq small { font-size: 13px; color: var(--muted); }
+    .mode { font-family: var(--mono); color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+    .ctl { display: grid; gap: 14px; font-size: 13px; color: var(--muted); }
+    .ctl label { display: grid; grid-template-columns: 22px 1fr 26px; align-items: center; gap: 10px; }
+    .ctl input[type=range] { accent-color: var(--accent); width: 100%; }
+    .ctl output { font-family: var(--mono); color: var(--text); text-align: right; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .btns button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .btns button:hover { border-color: var(--accent); }
+    .btns button.primary { background: var(--accent); border-color: var(--accent); color: #241a00; font-weight: 600; }
+    .btns button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+    .note { margin-top: 26px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+
+    @media (max-width: 820px) {
+      .wrap { grid-template-columns: 1fr; }
+      aside { order: -1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="plate-box" id="box"><canvas id="plate"></canvas></div>
+    <aside>
+      <h1>Sand Song</h1>
+      <p class="sub">Sand on a vibrating plate runs from the shaking parts and piles up where the plate stands still.</p>
+      <div class="freq"><span id="hz">—</span><small>Hz</small></div>
+      <div class="mode" id="mode">mode —</div>
+      <div class="ctl">
+        <label>n <input type="range" id="n" min="1" max="12" value="3"><output id="nOut">3</output></label>
+        <label>m <input type="range" id="m" min="1" max="12" value="5"><output id="mOut">5</output></label>
+      </div>
+      <div class="btns">
+        <button class="primary" id="next">Next note</button>
+        <button id="scatter">Scatter</button>
+        <button id="sound" aria-pressed="false">Sound off</button>
+      </div>
+      <p class="note">Click the plate to knock the sand loose.</p>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $("plate"), ctx = cv.getContext("2d"), box = $("box");
+  const N = 26000;
+  const px = new Float32Array(N), py = new Float32Array(N);
+  let n = 3, m = 5, size = 600, img = null, buf = null;
+
+  // Nodal pattern of a square plate: standing wave a·cos(nπx)cos(mπy) ± cos(mπx)cos(nπy).
+  function amp(x, y) {
+    const a = Math.cos(n * Math.PI * x) * Math.cos(m * Math.PI * y);
+    const b = Math.cos(m * Math.PI * x) * Math.cos(n * Math.PI * y);
+    return n === m ? a + b : a - b; // n = m would cancel to nothing with the minus sign
+  }
+  const hz = () => Math.round(55 * Math.sqrt(n * n + m * m));
+
+  function scatter(cx, cy, r) {
+    for (let i = 0; i < N; i++) {
+      if (r != null) {
+        const dx = px[i] - cx, dy = py[i] - cy;
+        if (dx * dx + dy * dy > r * r) continue;
+        px[i] = Math.min(1, Math.max(0, px[i] + (Math.random() - 0.5) * r * 1.6));
+        py[i] = Math.min(1, Math.max(0, py[i] + (Math.random() - 0.5) * r * 1.6));
+      } else { px[i] = Math.random(); py[i] = Math.random(); }
+    }
+  }
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    size = Math.max(200, Math.round(box.clientWidth * dpr));
+    cv.width = cv.height = size;
+    img = ctx.createImageData(size, size);
+    buf = new Uint32Array(img.data.buffer);
+  }
+
+  function step() {
+    for (let i = 0; i < N; i++) {
+      const a = Math.abs(amp(px[i], py[i]));
+      const k = 0.0009 + a * 0.03;   // shaking is strongest away from the nodes
+      let x = px[i] + (Math.random() - 0.5) * k;
+      let y = py[i] + (Math.random() - 0.5) * k;
+      if (x < 0) x = -x; else if (x > 1) x = 2 - x;
+      if (y < 0) y = -y; else if (y > 1) y = 2 - y;
+      px[i] = x; py[i] = y;
+    }
+  }
+
+  function draw() {
+    buf.fill(0);
+    const d = img.data, s = size - 1;
+    for (let i = 0; i < N; i++) {
+      const x = (px[i] * s) | 0, y = (py[i] * s) | 0, o = (y * size + x) * 4;
+      // grains add up, so dense lines glow brighter
+      d[o] = Math.min(255, d[o] + 120); d[o + 1] = Math.min(255, d[o + 1] + 96);
+      d[o + 2] = Math.min(255, d[o + 2] + 48); d[o + 3] = Math.min(255, d[o + 3] + 150);
+    }
+    ctx.clearRect(0, 0, size, size);
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // --- sound (off until asked for: browsers block audio before a click anyway) ---
+  let ac = null, osc = null, gain = null, soundOn = false;
+  function setTone() {
+    if (!osc) return;
+    osc.frequency.setTargetAtTime(hz(), ac.currentTime, 0.08);
+  }
+  $("sound").addEventListener("click", () => {
+    soundOn = !soundOn;
+    if (soundOn && !ac) {
+      ac = new AudioContext();
+      osc = ac.createOscillator(); osc.type = "sine";
+      gain = ac.createGain(); gain.gain.value = 0;
+      osc.connect(gain).connect(ac.destination); osc.start(); setTone();
+    }
+    if (ac) gain.gain.setTargetAtTime(soundOn ? 0.05 : 0, ac.currentTime, 0.05);
+    $("sound").textContent = soundOn ? "Sound on" : "Sound off";
+    $("sound").setAttribute("aria-pressed", soundOn);
+  });
+
+  function setMode(nn, mm) {
+    n = nn; m = mm;
+    $("n").value = n; $("m").value = m;
+    $("nOut").textContent = n; $("mOut").textContent = m;
+    $("hz").textContent = hz();
+    $("mode").textContent = `mode (${n}, ${m})`;
+    setTone();
+  }
+
+  $("n").addEventListener("input", (e) => setMode(+e.target.value, m));
+  $("m").addEventListener("input", (e) => setMode(n, +e.target.value));
+  $("next").addEventListener("click", () => {
+    let a, b;
+    do { a = 1 + ((Math.random() * 9) | 0); b = 1 + ((Math.random() * 11) | 0); } while (a === n && b === m);
+    scatter(0.5, 0.5, 0.25);
+    setMode(a, b);
+  });
+  $("scatter").addEventListener("click", () => scatter());
+  box.addEventListener("click", (e) => {
+    const r = cv.getBoundingClientRect();
+    scatter((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, 0.18);
+  });
+
+  window.addEventListener("resize", resize);
+  resize();
+  scatter();
+  setMode(n, m);
+  (function frame() {
+    for (let s = 0; s < 4; s++) step();
+    draw();
+    requestAnimationFrame(frame);
+  })();
+})();
+</script>
+</body>
+</html>

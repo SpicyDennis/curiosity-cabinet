@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Earth in a Year · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #6be3a5; }
+    .clock {
+      position: sticky; top: 49px; z-index: 20;
+      background: rgba(11, 13, 18, 0.9); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+      padding: 14px 24px 16px;
+    }
+    .clock .in { max-width: 900px; margin: 0 auto; }
+    .when { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+    .date { font-family: var(--mono); font-size: clamp(24px, 4vw, 40px); letter-spacing: -0.02em; }
+    .ago { color: var(--muted); font-size: 14px; }
+    .bar { position: relative; height: 22px; margin-top: 10px; display: flex; gap: 2px; }
+    .bar .m { flex: 1; background: var(--panel-2); position: relative; font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; padding: 5px 0 0 4px; overflow: hidden; }
+    .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #2f6e52, var(--accent)); opacity: .55; pointer-events: none; }
+    .bar .tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .35; }
+    .bar .tick.on { opacity: 1; background: var(--accent); }
+    .daylabel { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 10px; font-family: var(--mono); }
+    .day { height: 10px; margin-top: 3px; }
+    .day .m { padding: 0; }
+
+    .intro { max-width: 700px; margin: 0 auto; padding: 18vh 24px 12vh; text-align: center; }
+    .intro h1 { font-size: clamp(40px, 7vw, 72px); margin: 0; letter-spacing: -0.03em; line-height: 1; }
+    .intro p { color: var(--muted); font-size: 17px; }
+    .intro .down { display: inline-block; margin-top: 30px; color: var(--accent); animation: bob 2s ease-in-out infinite; font-size: 22px; }
+    @keyframes bob { 50% { transform: translateY(8px); } }
+
+    section.ev { min-height: 78vh; display: flex; align-items: center; justify-content: center; padding: 0 24px; }
+    .evcard {
+      max-width: 560px; width: 100%; padding: 26px 28px; border-radius: 16px;
+      background: var(--panel); border: 1px solid var(--line);
+      opacity: .25; transform: translateY(20px) scale(.98); transition: opacity .5s, transform .5s, border-color .5s;
+    }
+    section.ev.active .evcard { opacity: 1; transform: none; border-color: #2f6e52; }
+    .evcard .stamp { font-family: var(--mono); color: var(--accent); font-size: 14px; }
+    .evcard h2 { margin: 6px 0 8px; font-size: 28px; letter-spacing: -0.01em; }
+    .evcard p { margin: 0; color: var(--muted); }
+    .evcard .real { margin-top: 14px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+    .outro { min-height: 70vh; display: grid; place-items: center; text-align: center; padding: 0 24px 20vh; }
+    .outro h2 { font-size: clamp(28px, 4.5vw, 46px); letter-spacing: -0.02em; max-width: 640px; margin: 0 auto; }
+    .outro p { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="clock">
+    <div class="in">
+      <div class="when"><span class="date" id="date">Jan 1 · 00:00:00</span><span class="ago" id="ago">4.54 billion years ago</span></div>
+      <div class="bar" id="year"></div>
+      <div class="daylabel"><span>Dec 31 · 00:00</span><span>midnight = today</span></div>
+      <div class="bar day" id="day"></div>
+    </div>
+  </div>
+
+  <div class="intro">
+    <h1>Earth in a Year</h1>
+    <p>Squeeze all 4.54 billion years of Earth's history into one calendar year. Midnight on New Year's Eve is right now.</p>
+    <span class="down">↓</span>
+  </div>
+
+  <div id="events"></div>
+
+  <div class="outro">
+    <div>
+      <h2>Every person who ever lived fits in the last half hour of the year.</h2>
+      <p>Your own life is about the last third of a second.</p>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const AGE = 4540; // million years
+  const YEAR_S = 365 * 86400;
+  // [million years ago, title, note]
+  const EVENTS = [
+    [4540, "Earth forms", "A hot ball of rock gathers out of the dust around the young Sun."],
+    [4510, "The Moon is born", "A Mars-sized world hits Earth. The debris becomes the Moon."],
+    [4400, "Oldest crystals", "Tiny zircon grains from this time still survive in Australia."],
+    [3700, "First life", "Microbial mats leave layered traces in the rock."],
+    [2400, "Oxygen arrives", "Photosynthesising bacteria poison the air with oxygen. Rust fills the oceans."],
+    [1800, "Complex cells", "Cells with a nucleus appear. Everything visible, later, comes from them."],
+    [720, "Snowball Earth", "Ice reaches nearly to the equator, for millions of years."],
+    [538, "Cambrian explosion", "Eyes, shells, legs, predators. Most animal body plans show up at once."],
+    [470, "Plants on land", "The continents start turning green."],
+    [375, "Fish walk", "Fins become limbs. Something crawls out of the water."],
+    [252, "The Great Dying", "About 90% of ocean species vanish. The worst extinction yet."],
+    [230, "Dinosaurs", "They will rule for over 160 million years."],
+    [66, "The asteroid", "A rock 10 km wide ends the dinosaurs. Mammals get their chance."],
+    [6.5, "Our line splits from chimps", "Two branches of apes go their separate ways."],
+    [0.3, "Homo sapiens", "People who look like us."],
+    [0.012, "Farming", "Wheat, villages, and eventually cities."],
+    [0.005, "Writing", "Clay tablets in Mesopotamia."],
+    [0.000575, "The printing press", "Books stop being copied by hand."],
+    [0.000266, "Steam engines", "The Industrial Revolution begins."],
+    [0.000057, "Footprints on the Moon", "Apollo 11, 1969."],
+  ];
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const frac = (ma) => 1 - ma / AGE;
+
+  function stamp(f) {
+    let s = Math.min(YEAR_S - 0.05, f * YEAR_S);
+    let d = Math.floor(s / 86400), mo = 0;
+    while (d >= MDAYS[mo]) { d -= MDAYS[mo]; mo++; }
+    const sec = s % 86400;
+    const hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
+    const ssStr = f > 0.99999 ? ss.toFixed(1).padStart(4, "0") : String(Math.floor(ss)).padStart(2, "0");
+    return `${MONTHS[mo]} ${d + 1} · ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${ssStr}`;
+  }
+  function before(ma) {
+    const s = (ma / AGE) * YEAR_S;
+    if (s < 60) return `${s.toFixed(1)} seconds before midnight`;
+    if (s < 3600) return `${Math.round(s / 60)} minutes before midnight`;
+    if (s < 86400) return `${(s / 3600).toFixed(1)} hours before midnight`;
+    return null;
+  }
+  function ago(ma) {
+    if (ma >= 1000) return `${(ma / 1000).toFixed(2)} billion years ago`;
+    if (ma >= 1) return `${+ma.toFixed(1)} million years ago`;
+    const y = Math.round(ma * 1e6);
+    return `${y.toLocaleString()} years ago`;
+  }
+
+  // Build bars
+  const year = document.getElementById("year"), day = document.getElementById("day");
+  year.innerHTML = MONTHS.map((m, i) => `<div class="m" style="flex:${MDAYS[i]}">${m}</div>`).join("") + `<div class="fill" id="yfill"></div>`;
+  day.innerHTML = `<div class="m"></div><div class="fill" id="dfill"></div>`;
+  EVENTS.forEach(([ma], i) => {
+    const t = document.createElement("div");
+    t.className = "tick"; t.dataset.i = i; t.style.left = `${frac(ma) * 100}%`;
+    year.appendChild(t);
+    const dayPos = (frac(ma) * 365 - 364);
+    if (dayPos >= 0) {
+      const t2 = t.cloneNode(); t2.style.left = `${dayPos * 100}%`; day.appendChild(t2);
+    }
+  });
+
+  // Build event sections
+  const evEl = document.getElementById("events");
+  evEl.innerHTML = EVENTS.map(([ma, title, note], i) => {
+    const b = before(ma);
+    return `<section class="ev" data-i="${i}"><div class="evcard">
+      <div class="stamp">${stamp(frac(ma))}${b ? ` · ${b}` : ""}</div>
+      <h2>${title}</h2><p>${note}</p><div class="real">${ma === AGE ? "4.54 billion years ago" : ago(ma)}</div>
+    </div></section>`;
+  }).join("");
+  const secs = [...evEl.querySelectorAll("section.ev")];
+
+  // Map scroll position to a calendar moment, easing between neighbouring events.
+  function update() {
+    const mid = innerHeight * 0.55;
+    const centers = secs.map((s) => { const r = s.getBoundingClientRect(); return r.top + r.height / 2; });
+    let ma;
+    if (mid <= centers[0]) ma = AGE;
+    else if (mid >= centers[centers.length - 1]) ma = EVENTS[EVENTS.length - 1][0];
+    else {
+      const i = centers.findIndex((c) => c > mid) - 1;
+      const k = (mid - centers[i]) / (centers[i + 1] - centers[i]);
+      const a = EVENTS[i][0], b = EVENTS[i + 1][0];
+      ma = Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) * k); // geometric, so recent times don't rush
+    }
+    const f = frac(ma);
+    document.getElementById("date").textContent = stamp(f);
+    document.getElementById("ago").textContent = ago(ma);
+    document.getElementById("yfill").style.width = `${f * 100}%`;
+    document.getElementById("dfill").style.width = `${Math.max(0, f * 365 - 364) * 100}%`;
+    let active = -1;
+    centers.forEach((c, i) => { if (Math.abs(c - mid) < innerHeight * 0.3) active = i; });
+    secs.forEach((s, i) => s.classList.toggle("active", i === active));
+    document.querySelectorAll(".tick").forEach((t) => t.classList.toggle("on", +t.dataset.i <= Math.max(active, centers.filter((c) => c < mid).length - 1)));
+  }
+  addEventListener("scroll", update, { passive: true });
+  addEventListener("resize", update);
+  update();
+})();
+</script>
+</body>
+</html>

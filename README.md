@@ -50,4 +50,8 @@ You can also publish one from the repo's **Releases** page, or re-run the deploy
 
 ## Exhibits
 
+- **Earth in a Year** (`pages/deeptime.html`) — scroll story mapping Earth's history onto one calendar year, with a live clock.
+- **256 Little Universes** (`pages/rules.html`) — elementary cellular automata on a paper-and-ink sheet; click the rule tiles to rewrite the rule (`?rule=30` to link one).
+- **The Oracle** (`pages/oracle.html`) — press F/J randomly while a pattern-matching predictor guesses each press before you make it.
+- **Sand Song** (`pages/chladni.html`) — Chladni plate: sand gathers on the nodal lines of a vibrating plate, with optional tone.
 - **The Butterfly Machine** (`pages/butterfly.html`) — hundreds of double pendulums started a billionth of a radian apart, showing chaos and exponential divergence live.

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Oracle · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #b48cff; }
+    main { max-width: 820px; margin: 0 auto; padding: 56px 24px 64px; text-align: center; }
+    h1 { font-size: clamp(36px, 6vw, 60px); margin: 0; letter-spacing: -0.03em; }
+    .lead { color: var(--muted); margin: 10px auto 40px; max-width: 520px; font-size: 16px; }
+    .lead kbd {
+      font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--line);
+      border-bottom-width: 3px; border-radius: 6px; padding: 1px 8px; color: var(--text);
+    }
+
+    .score { font-family: var(--mono); font-size: clamp(64px, 14vw, 132px); line-height: 1; letter-spacing: -0.04em; }
+    .score .pct { font-size: 0.4em; color: var(--muted); }
+    .verdict { color: var(--muted); min-height: 1.6em; margin: 8px 0 30px; font-size: 16px; }
+    .verdict b { color: var(--text); }
+
+    .pads { display: flex; gap: 16px; justify-content: center; margin-bottom: 30px; }
+    .pad {
+      width: 150px; height: 110px; border-radius: 16px; cursor: pointer; user-select: none;
+      background: var(--panel); border: 1px solid var(--line); color: var(--text);
+      font: 600 34px var(--mono); display: grid; place-items: center; position: relative;
+      transition: transform .08s, border-color .2s, background .2s;
+    }
+    .pad small { position: absolute; bottom: 10px; font: 12px var(--font); color: var(--muted); }
+    .pad:hover { border-color: var(--muted); }
+    .pad.hit { transform: scale(0.96); }
+    .pad.caught { background: #3a2252; border-color: var(--accent); }
+    .pad.escaped { background: #1d3a2b; border-color: #6be3a5; }
+
+    .strip { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; min-height: 14px; margin-bottom: 26px; }
+    .strip i { width: 10px; height: 14px; border-radius: 3px; background: #2a2f3e; }
+    .strip i.c { background: var(--accent); }
+    .strip i.e { background: #6be3a5; }
+    .legend { color: var(--muted); font-size: 12px; display: flex; gap: 18px; justify-content: center; margin-bottom: 8px; }
+    .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+    .legend .c::before { background: var(--accent); }
+    .legend .e::before { background: #6be3a5; }
+
+    svg#chart { width: 100%; height: 160px; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: var(--muted); font-size: 13px; }
+    .foot button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 7px 14px; font: inherit; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>The Oracle</h1>
+    <p class="lead">Press <kbd>F</kbd> or <kbd>J</kbd> as unpredictably as you can. Before every press, the Oracle writes down a guess.</p>
+
+    <div class="score" id="score">—<span class="pct">%</span></div>
+    <div class="verdict" id="verdict">guessed right</div>
+
+    <div class="pads">
+      <div class="pad" id="padF" data-k="F">F<small>left</small></div>
+      <div class="pad" id="padJ" data-k="J">J<small>right</small></div>
+    </div>
+
+    <div class="legend"><span class="c">Oracle guessed it</span><span class="e">you got away</span></div>
+    <div class="strip" id="strip"></div>
+
+    <svg id="chart" viewBox="0 0 800 160" preserveAspectRatio="none"></svg>
+    <div class="foot"><span id="count">0 presses</span><button id="reset">Start over</button></div>
+  </main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const MAXCTX = 5;
+  let hist = "", counts = new Map(), right = 0, total = 0, curve = [];
+
+  // Predict from the longest recent pattern it has seen before (5 presses, then 4, ...).
+  function predict() {
+    for (let k = Math.min(MAXCTX, hist.length); k >= 1; k--) {
+      const c = counts.get(hist.slice(-k));
+      if (c && c.F !== c.J) return c.F > c.J ? "F" : "J";
+    }
+    return Math.random() < 0.5 ? "F" : "J";
+  }
+  function learn(key) {
+    for (let k = 1; k <= Math.min(MAXCTX, hist.length); k++) {
+      const ctx = hist.slice(-k);
+      const c = counts.get(ctx) || { F: 0, J: 0 };
+      c[key]++; counts.set(ctx, c);
+    }
+    hist += key;
+  }
+
+  function press(key) {
+    const guess = predict();
+    const caught = guess === key;
+    learn(key);
+    total++; if (caught) right++;
+    curve.push(right / total);
+
+    const pad = $("pad" + key);
+    pad.classList.remove("caught", "escaped", "hit");
+    void pad.offsetWidth;
+    pad.classList.add("hit", caught ? "caught" : "escaped");
+    setTimeout(() => pad.classList.remove("hit"), 90);
+    setTimeout(() => pad.classList.remove("caught", "escaped"), 260);
+
+    const cell = document.createElement("i");
+    cell.className = caught ? "c" : "e";
+    const strip = $("strip");
+    strip.appendChild(cell);
+    while (strip.children.length > 120) strip.firstChild.remove();
+    render();
+  }
+
+  function render() {
+    const pct = total ? Math.round((100 * right) / total) : null;
+    $("score").innerHTML = `${pct == null ? "—" : pct}<span class="pct">%</span>`;
+    $("count").textContent = `${total} press${total === 1 ? "" : "es"}`;
+    let v = "guessed right";
+    if (total >= 30) {
+      if (pct >= 60) v = `guessed right. <b>You are not as random as you think.</b>`;
+      else if (pct >= 54) v = `guessed right. <b>A coin would do slightly better.</b>`;
+      else if (pct > 46) v = `guessed right. <b>Indistinguishable from a coin. Impressive.</b>`;
+      else v = `guessed right. <b>You are outsmarting it… which is a pattern too.</b>`;
+    } else if (total > 0) v = `guessed right · keep going (${30 - total} more)`;
+    $("verdict").innerHTML = v;
+    drawChart();
+  }
+
+  function drawChart() {
+    const W = 800, H = 160, pad = 10;
+    const y = (p) => H - pad - p * (H - 2 * pad);
+    const pts = curve.length > 1
+      ? curve.map((p, i) => `${(i / (curve.length - 1)) * W},${y(p)}`).join(" ") : "";
+    $("chart").innerHTML = `
+      <line x1="0" x2="${W}" y1="${y(0.5)}" y2="${y(0.5)}" stroke="#8a93a8" stroke-dasharray="4 6" stroke-width="1" vector-effect="non-scaling-stroke"/>
+      <text x="${W - 8}" y="${y(0.5) - 6}" fill="#8a93a8" font-size="12" text-anchor="end" font-family="Consolas, monospace">coin flip</text>
+      ${pts ? `<polyline points="${pts}" fill="none" stroke="#b48cff" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : ""}`;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toUpperCase();
+    if (k === "F" || k === "J") { e.preventDefault(); press(k); }
+  });
+  ["padF", "padJ"].forEach((id) => $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); press($(id).dataset.k); }));
+  $("reset").addEventListener("click", () => {
+    hist = ""; counts = new Map(); right = 0; total = 0; curve = [];
+    $("strip").innerHTML = ""; render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>
