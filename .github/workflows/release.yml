@@ -33,7 +33,7 @@ jobs:
           RELEASE_URL: ${{ github.event.release.html_url || '' }}
         run: |
           mkdir -p _site
-          cp -r index.html assets pages _site/
+          cp -r *.html assets pages _site/
           cat > _site/assets/version.js <<EOF
           window.SITE_VERSION = {
             tag: "${VERSION}",

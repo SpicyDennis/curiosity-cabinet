@@ -1,11 +1,120 @@
 // The page registry. To add a page to the site:
 //   1. Copy pages/_template.html to pages/your-page.html and build something.
-//   2. Add an entry to this list. Newest first is a nice habit.
-// That's it — the home page builds its gallery from this list.
+//   2. Add an entry to window.PAGES below, with the wing it belongs in.
+// That's it: the home page and the wing pages build their galleries from this list.
+
+// Wings are the site's sections. Each has its own page (<id>.html) listing its exhibits.
+window.WINGS = [
+  { id: "studio", name: "Studio", line: "Make something, then take it home as a PNG, SVG or WAV.", accent: "#ffd166" },
+  { id: "lab", name: "Lab", line: "Simulations to poke: chemistry, chaos, waves and flocks.", accent: "#5ee7ff" },
+  { id: "arcade", name: "Arcade", line: "Games, toys and at least one button you should not press.", accent: "#ff6b9d" },
+  { id: "stories", name: "Stories", line: "Scale, deep time, probability and your lying eyes.", accent: "#b48cff" },
+];
 
 window.PAGES = [
   {
+    slug: "spirograph",
+    wing: "studio",
+    exports: ["png", "svg"],
+    title: "Gear Garden",
+    blurb: "Wheels rolling inside rings, pens in the holes. Stack layers into rosettes.",
+    tags: ["art", "math", "make"],
+    added: "2026-12-10",
+    accent: "#ff7ad9",
+  },
+  {
+    slug: "kaleidoscope",
+    wing: "studio",
+    exports: ["png"],
+    title: "Mirror Paint",
+    blurb: "Scribble once and it repeats around the centre. Instant snowflakes.",
+    tags: ["art", "draw", "make"],
+    added: "2026-12-10",
+    accent: "#5ee7ff",
+  },
+  {
+    slug: "truchet",
+    wing: "studio",
+    exports: ["png", "svg"],
+    title: "Tile Loom",
+    blurb: "One square tile, turned at random, weaves a maze. Click to re-weave it by hand.",
+    tags: ["art", "pattern", "make"],
+    added: "2026-12-10",
+    accent: "#ffb347",
+  },
+  {
+    slug: "contours",
+    wing: "studio",
+    exports: ["png", "svg"],
+    title: "Imaginary Islands",
+    blurb: "Survey maps of places that do not exist. Raise hills, dig lakes, flood the coast.",
+    tags: ["maps", "art", "make"],
+    added: "2026-12-10",
+    accent: "#8fd694",
+  },
+  {
+    slug: "lsystem",
+    wing: "studio",
+    exports: ["png", "svg"],
+    title: "Grammar Garden",
+    blurb: "Plants grown from one-line rewriting rules, swaying in the wind. Click to plant.",
+    tags: ["nature", "math", "make"],
+    added: "2026-12-10",
+    accent: "#9be564",
+  },
+  {
+    slug: "sprites",
+    wing: "studio",
+    exports: ["png"],
+    title: "Sprite Forge",
+    blurb: "Coin-flip pixels folded in half become critters, ships and runes.",
+    tags: ["game", "pixel", "make"],
+    added: "2026-12-10",
+    accent: "#ff6b6b",
+  },
+  {
+    slug: "loopmaker",
+    wing: "studio",
+    exports: ["wav"],
+    title: "Loop Machine",
+    blurb: "Sixteen steps, four drums, eight notes that can't clash. Make a beat, take the WAV.",
+    tags: ["music", "sound", "make"],
+    added: "2026-12-10",
+    accent: "#ffd23f",
+  },
+  {
+    slug: "stainedglass",
+    wing: "studio",
+    exports: ["png", "svg"],
+    title: "Stained Glass",
+    blurb: "Seeds, cells and lead. Shine a light through it, or lead your own photo.",
+    tags: ["art", "math", "make"],
+    added: "2026-12-10",
+    accent: "#e0a3ff",
+  },
+  {
+    slug: "wallpaper",
+    wing: "studio",
+    exports: ["png"],
+    title: "Wallpaper Weather",
+    blurb: "Soft gradients, auroras and dunes, rendered at your screen's exact size.",
+    tags: ["art", "make"],
+    added: "2026-12-10",
+    accent: "#7ef0c8",
+  },
+  {
+    slug: "ascii",
+    wing: "studio",
+    exports: ["png", "txt", "html"],
+    title: "Type Mirror",
+    blurb: "Pictures, your camera, or a spinning planet, rebuilt from letters.",
+    tags: ["art", "text", "make"],
+    added: "2026-12-10",
+    accent: "#39ff88",
+  },
+  {
     slug: "reaction",
+    wing: "lab",
     title: "Turing Patterns",
     blurb: "Two chemicals, one feeding and one eating, paint coral, spots and fingerprints by themselves.",
     tags: ["art", "emergence", "interactive"],
@@ -14,6 +123,7 @@ window.PAGES = [
   },
   {
     slug: "nightdrive",
+    wing: "arcade",
     title: "Night Drive",
     blurb: "Neon grid, striped sun, a synth band in the dashboard. No destination.",
     tags: ["art", "music", "sound"],
@@ -22,6 +132,7 @@ window.PAGES = [
   },
   {
     slug: "julia",
+    wing: "lab",
     title: "A Map of Worlds",
     blurb: "Every point of the Mandelbrot set is the key to a different Julia set. Hover to see them.",
     tags: ["math", "art", "chaos"],
@@ -30,6 +141,7 @@ window.PAGES = [
   },
   {
     slug: "murmuration",
+    wing: "lab",
     title: "Murmuration",
     blurb: "Thousands of starlings at dusk, no leader, three rules. You're the falcon.",
     tags: ["emergence", "nature", "interactive"],
@@ -38,6 +150,7 @@ window.PAGES = [
   },
   {
     slug: "powder",
+    wing: "arcade",
     title: "Powder Box",
     blurb: "Sand, water, fire, oil, lava and seeds. Pour them in and watch what they do to each other.",
     tags: ["game", "physics", "crazy"],
@@ -46,6 +159,7 @@ window.PAGES = [
   },
   {
     slug: "lightspeed",
+    wing: "stories",
     title: "Ride a Sunbeam",
     blurb: "Leave the Sun at the speed of light, in real time. Earth is 8 minutes away. The next star is not.",
     tags: ["space", "scale", "physics"],
@@ -54,6 +168,8 @@ window.PAGES = [
   },
   {
     slug: "flowfield",
+    wing: "studio",
+    exports: ["png"],
     title: "Wind Ink",
     blurb: "Thousands of specks drifting on an invisible wind. Stir it with your cursor.",
     tags: ["art", "interactive", "chaos"],
@@ -62,6 +178,7 @@ window.PAGES = [
   },
   {
     slug: "gravity",
+    wing: "arcade",
     title: "Terms and Conditions",
     blurb: "A very serious legal document. Please do not touch the gravity switch.",
     tags: ["crazy", "physics", "game"],
@@ -70,6 +187,7 @@ window.PAGES = [
   },
   {
     slug: "epicycles",
+    wing: "studio",
     title: "Circles All the Way Down",
     blurb: "Draw any loop and watch hundreds of spinning circles draw it back.",
     tags: ["math", "art", "interactive"],
@@ -78,6 +196,7 @@ window.PAGES = [
   },
   {
     slug: "stare",
+    wing: "stories",
     title: "Stare",
     blurb: "Four pictures that break your eyes on purpose: phantom colours, a melting wall, a green ghost.",
     tags: ["mind", "illusion", "interactive"],
@@ -86,6 +205,8 @@ window.PAGES = [
   },
   {
     slug: "harmonograph",
+    wing: "studio",
+    exports: ["png"],
     title: "Harmonograph",
     blurb: "Swinging pendulums steer a pen and draw glowing chords. Press Listen to hear one.",
     tags: ["art", "physics", "sound"],
@@ -94,6 +215,7 @@ window.PAGES = [
   },
   {
     slug: "ripple",
+    wing: "lab",
     title: "Ripple Tank",
     blurb: "Drop pebbles, cross two waves, send light through a double slit. Or build a harbour.",
     tags: ["physics", "interactive", "waves"],
@@ -102,6 +224,7 @@ window.PAGES = [
   },
   {
     slug: "montyhall",
+    wing: "stories",
     title: "Three Doors",
     blurb: "A car, two goats, and the puzzle that made mathematicians write angry letters. Stay or switch?",
     tags: ["math", "probability", "game"],
@@ -110,6 +233,7 @@ window.PAGES = [
   },
   {
     slug: "donotpress",
+    wing: "arcade",
     title: "Do Not Press",
     blurb: "A big red button. Please do not press it.",
     tags: ["crazy", "game", "sound"],
@@ -118,6 +242,7 @@ window.PAGES = [
   },
   {
     slug: "slingshot",
+    wing: "arcade",
     title: "Slingshot",
     blurb: "Fling a probe past planets and let gravity bend it home. Six systems.",
     tags: ["game", "physics", "space"],
@@ -126,6 +251,7 @@ window.PAGES = [
   },
   {
     slug: "orbits",
+    wing: "studio",
     title: "Orbit Sequencer",
     blurb: "Rings of notes spin past a line and play themselves. Add drift and they slide apart.",
     tags: ["sound", "music", "interactive"],
@@ -134,6 +260,8 @@ window.PAGES = [
   },
   {
     slug: "attractors",
+    wing: "studio",
+    exports: ["png"],
     title: "Strange Attractors",
     blurb: "Two lines of maths, forty million hops, one glowing picture. Drag to bend it.",
     tags: ["art", "math", "chaos"],
@@ -142,6 +270,7 @@ window.PAGES = [
   },
   {
     slug: "birthday",
+    wing: "stories",
     title: "The Birthday Room",
     blurb: "How many people before two share a birthday? Fewer than you think.",
     tags: ["math", "probability", "interactive"],
@@ -150,6 +279,7 @@ window.PAGES = [
   },
   {
     slug: "deeptime",
+    wing: "stories",
     title: "Earth in a Year",
     blurb: "4.54 billion years squeezed into one calendar. Scroll to midnight.",
     tags: ["history", "scale", "scroll"],
@@ -158,6 +288,7 @@ window.PAGES = [
   },
   {
     slug: "rules",
+    wing: "lab",
     title: "256 Little Universes",
     blurb: "One row of cells, one tiny rulebook. Some make fractals, one can compute anything.",
     tags: ["math", "emergence", "interactive"],
@@ -166,6 +297,7 @@ window.PAGES = [
   },
   {
     slug: "oracle",
+    wing: "arcade",
     title: "The Oracle",
     blurb: "Try to be random. It keeps guessing your next keypress anyway.",
     tags: ["mind", "game", "interactive"],
@@ -174,6 +306,7 @@ window.PAGES = [
   },
   {
     slug: "chladni",
+    wing: "lab",
     title: "Sand Song",
     blurb: "Sand on a ringing plate finds the places that stand still.",
     tags: ["physics", "sound", "interactive"],
@@ -182,6 +315,7 @@ window.PAGES = [
   },
   {
     slug: "butterfly",
+    wing: "lab",
     title: "The Butterfly Machine",
     blurb: "500 double pendulums, a billionth of a radian apart.",
     tags: ["physics", "chaos", "interactive"],

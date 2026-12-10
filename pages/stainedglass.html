@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stained Glass · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #e0a3ff; }
+    #cv { cursor: crosshair; }
+    .file { display: none; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Move to shine the light. Click to cut a new pane, Shift-click to remove one. Drop a photo to lead it.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Stained <em>Glass</em></h1><p class="sub">Every pane is the patch of window closest to one seed. Lead runs where two seeds tie.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const PALETTES = {
+    Cathedral: ["#1e3a8a", "#2563eb", "#b91c1c", "#f59e0b", "#047857", "#7c3aed", "#facc15"],
+    Sea: ["#023e8a", "#0077b6", "#00b4d8", "#90e0ef", "#48cae4", "#03045e"],
+    Autumn: ["#9a031e", "#e36414", "#fb8b24", "#5f0f40", "#0f4c5c", "#f2cc8f"],
+    Candy: ["#ff70a6", "#ff9770", "#ffd670", "#e9ff70", "#70d6ff", "#c084fc"],
+  };
+  const S = { n: 180, relax: 2, lead: 5, palette: "Cathedral", aspect: 3 / 4, mode: "Palette", light: { x: 0.3, y: 0.2 } };
+  let sites = [], cells = [], W = 0, H = 0, photo = null;
+
+  function clip(poly, mx, my, nx, ny) {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const da = (a[0] - mx) * nx + (a[1] - my) * ny, db = (b[0] - mx) * nx + (b[1] - my) * ny;
+      if (da <= 0) out.push(a);
+      if ((da <= 0) !== (db <= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    return out;
+  }
+  // Each cell: the bounding box clipped by the bisector with every nearby seed.
+  function voronoi() {
+    const A = S.aspect;
+    cells = sites.map((s, i) => {
+      let poly = [[0, 0], [A, 0], [A, 1], [0, 1]];
+      const near = sites.map((t, j) => [j, (t[0] - s[0]) ** 2 + (t[1] - s[1]) ** 2]).filter((e) => e[0] !== i).sort((a, b) => a[1] - b[1]);
+      for (const [j, d2] of near) {
+        let far = 0; for (const p of poly) far = Math.max(far, (p[0] - s[0]) ** 2 + (p[1] - s[1]) ** 2);
+        if (d2 > 4 * far) break;
+        const t = sites[j];
+        poly = clip(poly, (s[0] + t[0]) / 2, (s[1] + t[1]) / 2, t[0] - s[0], t[1] - s[1]);
+      }
+      return poly;
+    });
+  }
+  function centroid(p) {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0; i < p.length; i++) { const [x0, y0] = p[i], [x1, y1] = p[(i + 1) % p.length], f = x0 * y1 - x1 * y0; a += f; cx += (x0 + x1) * f; cy += (y0 + y1) * f; }
+    return a ? [cx / (3 * a), cy / (3 * a)] : p[0];
+  }
+  function scatter() {
+    const r = seeded((Math.random() * 1e9) | 0);
+    sites = [...Array(S.n)].map(() => [r() * S.aspect, r()]);
+    rebuild();
+  }
+  function rebuild() {
+    for (let k = 0; k < S.relax; k++) { voronoi(); sites = cells.map((c, i) => (c.length > 2 ? centroid(c) : sites[i])); }
+    voronoi(); colour();
+  }
+
+  // Colours: one per pane, from the palette or sampled from the photo.
+  let tones = [];
+  function colour() {
+    const pal = PALETTES[S.palette], r = seeded(42);
+    let px = null, pw = 0, ph = 0;
+    if (S.mode === "Photo" && photo) {
+      pw = 300; ph = Math.round(pw / S.aspect);
+      const c = document.createElement("canvas"); c.width = pw; c.height = ph;
+      const g = c.getContext("2d"), s = Math.max(pw / photo.width, ph / photo.height);
+      g.drawImage(photo, (pw - photo.width * s) / 2, (ph - photo.height * s) / 2, photo.width * s, photo.height * s);
+      px = g.getImageData(0, 0, pw, ph).data;
+    }
+    tones = cells.map((c, i) => {
+      if (px) {
+        const [cx, cy] = centroid(c), k = (Math.min(ph - 1, Math.max(0, Math.floor(cy * ph))) * pw + Math.min(pw - 1, Math.max(0, Math.floor((cx / S.aspect) * pw)))) * 4;
+        return `rgb(${px[k]},${px[k + 1]},${px[k + 2]})`;
+      }
+      if (S.mode === "Rainbow") { const [cx, cy] = centroid(c); return `hsl(${(cx / S.aspect) * 280 + cy * 80} 85% 52%)`; }
+      return pal[Math.floor(r() * pal.length)];
+    });
+  }
+
+  function paint(g, w, h, svgOut) {
+    const sc = h, L = S.light, u = h / 1000;
+    g.fillStyle = "#16120e"; g.fillRect(0, 0, w, h);
+    const path = (p) => { const q = new Path2D(); p.forEach(([x, y], i) => (i ? q.lineTo(x * sc, y * sc) : q.moveTo(x * sc, y * sc))); q.closePath(); return q; };
+    cells.forEach((c, i) => {
+      if (c.length < 3) return;
+      const q = path(c), [cx, cy] = centroid(c);
+      g.fillStyle = tones[i]; g.fill(q);
+      // Light: panes near the light glow, far ones darken; a soft hotspot inside each pane.
+      const d = Math.hypot(cx - L.x * S.aspect, cy - L.y), glow = Math.max(0, 1 - d * 1.2);
+      const gr = g.createRadialGradient((cx + (L.x * S.aspect - cx) * 0.25) * sc, (cy + (L.y - cy) * 0.25) * sc, 0, cx * sc, cy * sc, 70 * u + 40 * u * glow);
+      gr.addColorStop(0, `rgba(255,250,235,${0.15 + glow * 0.5})`); gr.addColorStop(1, "rgba(255,250,235,0)");
+      g.fillStyle = gr; g.fill(q);
+      g.fillStyle = `rgba(0,0,0,${0.35 * (1 - glow)})`; g.fill(q);
+      if (svgOut) svgOut.push(`<polygon points="${c.map(([x, y]) => `${(x * sc).toFixed(1)},${(y * sc).toFixed(1)}`).join(" ")}" fill="${tones[i]}"/>`);
+    });
+    // Glass texture: faint ripples.
+    const r = seeded(9); g.globalAlpha = 0.06; g.fillStyle = "#fff";
+    for (let i = 0; i < 1400; i++) { const x = r() * w, y = r() * h; g.beginPath(); g.ellipse(x, y, (2 + r() * 8) * u, (1 + r() * 2) * u, r() * 3, 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    // Lead came, with a thin highlight on top.
+    g.lineJoin = "round";
+    const all = new Path2D(); cells.forEach((c) => c.length > 2 && all.addPath(path(c)));
+    g.strokeStyle = "#1a1714"; g.lineWidth = S.lead * u * 1.6; g.stroke(all);
+    g.strokeStyle = "rgba(160,150,140,.35)"; g.lineWidth = S.lead * u * 0.35; g.stroke(all);
+    g.strokeStyle = "#1a1714"; g.lineWidth = S.lead * u * 6; g.strokeRect(0, 0, w, h);
+  }
+  function svg() {
+    const h = 1200, w = Math.round(h * S.aspect), polys = [];
+    paint(document.createElement("canvas").getContext("2d"), w, h, polys);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#1a1714"/><g stroke="#1a1714" stroke-width="${(S.lead * 1.92).toFixed(1)}" stroke-linejoin="round">${polys.join("")}</g></svg>`;
+  }
+
+  function resize() { ({ w: W, h: H } = UI.fit(cv, S.aspect)); paint(ctx, W, H); }
+  let raf = 0;
+  cv.addEventListener("pointermove", (e) => { const p = UI.at(cv, e); S.light = p; if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(ctx, W, H); }); });
+  cv.addEventListener("pointerdown", (e) => {
+    const p = UI.at(cv, e), x = p.x * S.aspect, y = p.y;
+    if (e.shiftKey) { let best = -1, bd = Infinity; sites.forEach((s, i) => { const d = (s[0] - x) ** 2 + (s[1] - y) ** 2; if (d < bd) { bd = d; best = i; } }); if (best >= 0 && sites.length > 3) sites.splice(best, 1); }
+    else sites.push([x, y]);
+    voronoi(); colour(); paint(ctx, W, H);
+  });
+
+  function loadPhoto(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const img = new Image();
+    img.onload = () => {
+      photo = img; S.mode = "Photo"; modeCh.set("Photo");
+      S.aspect = Math.max(0.5, Math.min(2, img.width / img.height));
+      if (S.n < 400) { S.n = 400; countSl.set(400); }
+      scatter(); resize();
+    };
+    img.src = URL.createObjectURL(file);
+  }
+  const stage = cv.parentElement;
+  stage.addEventListener("dragover", (e) => e.preventDefault());
+  stage.addEventListener("drop", (e) => { e.preventDefault(); loadPhoto(e.dataTransfer.files[0]); });
+
+  const cut = UI.section(panel, "Cut");
+  const countSl = UI.slider(cut, { label: "Panes", min: 12, max: 900, value: S.n, onChange: (v) => { S.n = v; scatter(); paint(ctx, W, H); } });
+  UI.slider(cut, { label: "Evenness", min: 0, max: 8, value: S.relax, onChange: (v) => { S.relax = v; rebuild(); paint(ctx, W, H); } });
+  UI.slider(cut, { label: "Lead", min: 1, max: 14, value: S.lead, onInput: (v) => { S.lead = v; paint(ctx, W, H); } });
+  UI.choice(cut, { label: "Window", options: [{ value: 3 / 4, label: "Tall" }, { value: 1, label: "Square" }, { value: 16 / 9, label: "Wide" }, { value: 9 / 19.5, label: "Phone" }], value: 3 / 4, onPick: (v) => { S.aspect = +v; scatter(); resize(); } });
+  UI.buttons(cut, [["Recut", () => { scatter(); paint(ctx, W, H); }, "on"]]);
+  const glass = UI.section(panel, "Glass");
+  const modeCh = UI.choice(glass, { options: ["Palette", "Rainbow", "Photo"], value: S.mode, onPick: (v) => { if (v === "Photo" && !photo) { file.click(); modeCh.set(S.mode); return; } S.mode = v; colour(); paint(ctx, W, H); } });
+  UI.swatches(glass, { palettes: PALETTES, value: S.palette, onPick: (p) => { S.palette = p; S.mode = "Palette"; modeCh.set("Palette"); colour(); paint(ctx, W, H); } });
+  const file = UI.el("input", "file"); file.type = "file"; file.accept = "image/*"; glass.appendChild(file);
+  file.onchange = () => loadPhoto(file.files[0]);
+  UI.buttons(glass, [["Use a photo…", () => file.click()]]);
+  glass.appendChild(UI.el("p", "note", "Your photo never leaves this page."));
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2400 px", n: 2400 }, { label: "4000 px", n: 4000 }],
+    formats: [
+      ["PNG", (z) => Export.render(Math.round(z.n * Math.min(1, S.aspect)), Math.round(z.n / Math.max(1, S.aspect)), paint, `stained-glass-${Export.stamp()}.png`)],
+      ["SVG", () => Export.svg(svg(), `stained-glass-${Export.stamp()}.svg`)],
+    ],
+    note: "Size is the long side. The light stays where you left it. The SVG is flat panes and lead, ready to cut.",
+  });
+
+  UI.onResize(resize);
+  scatter(); resize();
+})();
+</script>
+</body>
+</html>

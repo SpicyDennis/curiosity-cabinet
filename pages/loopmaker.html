@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Loop Machine · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #ffd23f; }
+    .machine { width: min(100%, 900px); display: flex; flex-direction: column; gap: 14px; }
+    #scope { width: 100%; height: 90px; border-radius: 12px; background: #0b0d14; border: 1px solid var(--line); box-shadow: none; }
+    .seq { display: grid; grid-template-columns: 64px repeat(16, 1fr); gap: 4px; user-select: none; }
+    .seq .lab { font: 11px var(--mono); color: var(--muted); display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; letter-spacing: .04em; }
+    .seq .gap { grid-column: 1 / -1; height: 6px; }
+    .cell { aspect-ratio: 1; border-radius: 5px; background: #171b27; border: 1px solid #222838; cursor: pointer; padding: 0; transition: background .08s, box-shadow .08s, transform .08s; }
+    .cell.beat { background: #1c2130; }
+    .cell.on { background: var(--c); border-color: var(--c); box-shadow: 0 0 12px color-mix(in srgb, var(--c) 70%, transparent); }
+    .cell.now { transform: scale(1.08); border-color: #fff4; }
+    .cell.on.now { box-shadow: 0 0 22px var(--c), 0 0 4px #fff inset; filter: brightness(1.3); }
+    .transport { display: flex; gap: 10px; align-items: center; }
+    .play { width: 54px; height: 54px; border-radius: 50%; border: 0; background: var(--accent); color: #0b0d12; font-size: 20px; cursor: pointer; box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 50%, transparent); }
+    .transport .msg { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <div class="machine">
+        <canvas id="scope"></canvas>
+        <div class="seq" id="seq"></div>
+        <div class="transport"><button class="play" id="play" title="Play / stop (space)">▶</button><span class="msg" id="msg">Click squares to switch notes on. Space plays.</span></div>
+      </div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Loop <em>Machine</em></h1><p class="sub">Sixteen steps, four drums, eight notes that can't sound wrong together.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id), panel = $("panel");
+  const DRUMS = ["Kick", "Snare", "Hat", "Clap"], DRUM_COL = ["#ff5d73", "#ffb84d", "#7cc4ff", "#c58cff"];
+  const SCALES = { Bright: [0, 2, 4, 7, 9], Moody: [0, 3, 5, 7, 10], Dorian: [0, 2, 3, 5, 7, 9, 10], Koto: [0, 2, 3, 7, 8] };
+  const ROOTS = { C: 48, D: 50, E: 52, F: 53, G: 55, A: 57 };
+  const ROWS = 4 + 8, STEPS = 16;
+  const S = { bpm: 108, swing: 0.15, scale: "Moody", root: "A", voice: "Pluck", echo: 0.35, bars: 4 };
+  let grid = new Uint8Array(ROWS * STEPS);
+
+  // ---------- sounds (work on live and offline contexts alike) ----------
+  const noiseCache = new WeakMap();
+  function noise(ac) {
+    if (noiseCache.has(ac)) return noiseCache.get(ac);
+    const b = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    noiseCache.set(ac, b); return b;
+  }
+  function env(ac, out, t, a, peak, dec) {
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
+    g.connect(out); return g;
+  }
+  function burst(ac, out, t, type, freq, peak, dec, q = 1) {
+    const s = ac.createBufferSource(); s.buffer = noise(ac);
+    const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    s.connect(f); f.connect(env(ac, out, t, 0.002, peak, dec));
+    s.start(t, Math.random() * 0.5); s.stop(t + dec + 0.05);
+  }
+  const DRUM_FN = [
+    (ac, o, t) => { const s = ac.createOscillator(); s.frequency.setValueAtTime(160, t); s.frequency.exponentialRampToValueAtTime(42, t + 0.14); s.connect(env(ac, o, t, 0.003, 1.0, 0.42)); s.start(t); s.stop(t + 0.5); },
+    (ac, o, t) => { burst(ac, o, t, "highpass", 1200, 0.45, 0.18); const s = ac.createOscillator(); s.type = "triangle"; s.frequency.value = 190; s.connect(env(ac, o, t, 0.002, 0.35, 0.09)); s.start(t); s.stop(t + 0.15); },
+    (ac, o, t) => burst(ac, o, t, "highpass", 7500, 0.22, 0.045),
+    (ac, o, t) => { for (let k = 0; k < 3; k++) burst(ac, o, t + k * 0.011, "bandpass", 1400, 0.5, k < 2 ? 0.02 : 0.16, 2); },
+  ];
+  function note(ac, o, t, midi, len) {
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    if (S.voice === "Bell") {
+      const car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain();
+      car.frequency.value = f; mod.frequency.value = f * 3.5; mg.gain.setValueAtTime(f * 2.2, t); mg.gain.exponentialRampToValueAtTime(1, t + 1.2);
+      mod.connect(mg); mg.connect(car.frequency); car.connect(env(ac, o, t, 0.004, 0.22, 1.3));
+      car.start(t); mod.start(t); car.stop(t + 1.5); mod.stop(t + 1.5);
+      return;
+    }
+    const s = ac.createOscillator(), lp = ac.createBiquadFilter();
+    s.type = S.voice === "Pluck" ? "triangle" : "sawtooth"; s.frequency.value = f;
+    lp.type = "lowpass"; lp.Q.value = S.voice === "Pluck" ? 2 : 6;
+    lp.frequency.setValueAtTime(S.voice === "Pluck" ? 4000 : 2600, t); lp.frequency.exponentialRampToValueAtTime(400, t + len * 1.5);
+    s.connect(lp); lp.connect(env(ac, o, t, 0.005, S.voice === "Pluck" ? 0.32 : 0.14, S.voice === "Pluck" ? 0.45 : len * 1.2));
+    s.start(t); s.stop(t + Math.max(0.6, len * 1.4));
+  }
+  function midiOf(row) { const sc = SCALES[S.scale], i = 7 - row; return ROOTS[S.root] + 12 * Math.floor(i / sc.length) + sc[i % sc.length] + 12; }
+
+  // The mix: drums and synth into a compressor; synth also into a feedback echo.
+  function buildBus(ac) {
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(ac.destination);
+    const master = ac.createGain(); master.gain.value = 0.8; master.connect(comp);
+    const synth = ac.createGain(); synth.connect(master);
+    const delay = ac.createDelay(2), fb = ac.createGain(), wet = ac.createGain();
+    delay.delayTime.value = (60 / S.bpm) * 0.75; fb.gain.value = 0.38; wet.gain.value = S.echo;
+    synth.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(master);
+    return { master, synth, comp, wet, delay };
+  }
+  const stepDur = () => 60 / S.bpm / 4;
+  function schedule(ac, bus, step, t) {
+    for (let r = 0; r < 4; r++) if (grid[r * STEPS + step]) DRUM_FN[r](ac, bus.master, t);
+    for (let r = 0; r < 8; r++) if (grid[(4 + r) * STEPS + step]) note(ac, bus.synth, t, midiOf(r), stepDur() * 2);
+  }
+  const swingAt = (step) => (step % 2 ? S.swing * stepDur() : 0);
+
+  // ---------- live playback ----------
+  let ac = null, bus = null, playing = false, nextT = 0, step = 0, timer = 0, analyser = null;
+  const shown = [];
+  function start() {
+    if (!ac) {
+      ac = new AudioContext(); bus = buildBus(ac);
+      analyser = ac.createAnalyser(); analyser.fftSize = 2048; bus.comp.connect(analyser);
+    }
+    ac.resume(); playing = true; step = 0; nextT = ac.currentTime + 0.06;
+    $("play").textContent = "■";
+    timer = setInterval(pump, 25);
+  }
+  function stop() { playing = false; clearInterval(timer); $("play").textContent = "▶"; }
+  function pump() {
+    bus.delay.delayTime.value = stepDur() * 3; bus.wet.gain.value = S.echo;
+    while (nextT < ac.currentTime + 0.12) {
+      schedule(ac, bus, step, nextT + swingAt(step));
+      shown.push([nextT + swingAt(step), step]);
+      nextT += stepDur(); step = (step + 1) % STEPS;
+    }
+  }
+
+  // ---------- grid UI ----------
+  const seq = $("seq"), cells = [];
+  const melCol = (r) => `hsl(${50 - r * 9} 95% ${68 - r * 2}%)`;
+  for (let r = 0; r < ROWS; r++) {
+    if (r === 4) seq.appendChild(UI.el("div", "gap"));
+    seq.appendChild(UI.el("div", "lab", r < 4 ? DRUMS[r] : ""));
+    for (let c = 0; c < STEPS; c++) {
+      const b = UI.el("button", "cell" + (c % 4 === 0 ? " beat" : ""));
+      b.style.setProperty("--c", r < 4 ? DRUM_COL[r] : melCol(r - 4));
+      b.dataset.i = r * STEPS + c;
+      seq.appendChild(b); cells.push(b);
+    }
+  }
+  let paintVal = -1;
+  seq.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest(".cell"); if (!b) return;
+    const i = +b.dataset.i; paintVal = grid[i] ? 0 : 1; set(i, paintVal);
+  });
+  seq.addEventListener("pointerover", (e) => { const b = e.target.closest(".cell"); if (b && paintVal >= 0 && e.buttons) set(+b.dataset.i, paintVal); });
+  window.addEventListener("pointerup", () => (paintVal = -1));
+  function set(i, v) { grid[i] = v; cells[i].classList.toggle("on", !!v); saveHash(); }
+  function refresh() { cells.forEach((b, i) => b.classList.toggle("on", !!grid[i])); saveHash(); }
+  const labels = () => [...seq.querySelectorAll(".lab")].slice(4).forEach((l, r) => (l.textContent = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"][midiOf(r) % 12]));
+
+  // Pattern ↔ URL hash, so a link replays the loop.
+  function saveHash() {
+    let hex = ""; for (let i = 0; i < grid.length; i += 4) hex += ((grid[i] << 3) | (grid[i + 1] << 2) | (grid[i + 2] << 1) | grid[i + 3]).toString(16);
+    history.replaceState(null, "", `#${hex}.${S.bpm}.${S.scale}.${S.root}.${S.voice}`);
+  }
+  function loadHash() {
+    const [hex, bpm, scale, root, voice] = location.hash.slice(1).split(".");
+    if (!hex || hex.length !== grid.length / 4) return false;
+    for (let i = 0; i < hex.length; i++) { const v = parseInt(hex[i], 16); for (let k = 0; k < 4; k++) grid[i * 4 + k] = (v >> (3 - k)) & 1; }
+    if (+bpm) S.bpm = +bpm; if (SCALES[scale]) S.scale = scale; if (ROOTS[root]) S.root = root; if (["Pluck", "Saw", "Bell"].includes(voice)) S.voice = voice;
+    return true;
+  }
+
+  function preset(name) {
+    grid.fill(0);
+    const on = (r, steps) => steps.forEach((c) => (grid[r * STEPS + c] = 1));
+    if (name === "Floor") { on(0, [0, 4, 8, 12]); on(3, [4, 12]); on(2, [2, 6, 10, 14]); }
+    else if (name === "Boom bap") { on(0, [0, 3, 8, 10]); on(1, [4, 12]); on(2, [0, 2, 4, 6, 8, 10, 12, 14]); }
+    else {
+      on(0, [0, 8].concat(Math.random() < 0.5 ? [10] : [6, 11])); on(1, [4, 12]);
+      for (let c = 0; c < 16; c++) { if (Math.random() < 0.6) grid[2 * STEPS + c] = 1; if (Math.random() < 0.08) grid[3 * STEPS + c] = 1; }
+    }
+    // A melody that walks the scale, with rests.
+    let r = Math.floor(Math.random() * 8);
+    for (let c = 0; c < 16; c++) {
+      if (Math.random() < (c % 2 ? 0.25 : 0.55)) { grid[(4 + r) * STEPS + c] = 1; r = Math.max(0, Math.min(7, r + [-2, -1, -1, 1, 1, 2, 0][Math.floor(Math.random() * 7)])); }
+    }
+    refresh();
+  }
+
+  // ---------- visuals ----------
+  const scope = $("scope"), sg = scope.getContext("2d"), buf = new Uint8Array(2048);
+  function draw() {
+    const w = (scope.width = scope.clientWidth * 2), h = (scope.height = scope.clientHeight * 2);
+    sg.fillStyle = "#0b0d14"; sg.fillRect(0, 0, w, h);
+    if (analyser && playing) {
+      analyser.getByteTimeDomainData(buf);
+      sg.beginPath();
+      for (let i = 0; i < 1024; i++) { const x = (i / 1023) * w, y = h / 2 + ((buf[i] - 128) / 128) * h * 0.9; i ? sg.lineTo(x, y) : sg.moveTo(x, y); }
+      sg.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent"); sg.lineWidth = 3; sg.shadowBlur = 16; sg.shadowColor = sg.strokeStyle; sg.stroke(); sg.shadowBlur = 0;
+    } else { sg.strokeStyle = "#262c3d"; sg.lineWidth = 2; sg.beginPath(); sg.moveTo(0, h / 2); sg.lineTo(w, h / 2); sg.stroke(); }
+    if (ac) while (shown.length && shown[0][0] <= ac.currentTime) {
+      const s = shown.shift()[1];
+      cells.forEach((b, i) => b.classList.toggle("now", playing && i % STEPS === s));
+    }
+    if (!playing) cells.forEach((b) => b.classList.remove("now"));
+    requestAnimationFrame(draw);
+  }
+
+  // ---------- export ----------
+  async function renderWav() {
+    const sr = 44100, loopT = stepDur() * STEPS, dur = loopT * S.bars + 2;
+    $("msg").textContent = "Rendering…";
+    const off = new OfflineAudioContext(2, Math.ceil(sr * dur), sr), b = buildBus(off);
+    b.delay.delayTime.value = stepDur() * 3; b.wet.gain.value = S.echo;
+    for (let bar = 0; bar < S.bars; bar++) for (let s = 0; s < STEPS; s++) schedule(off, b, s, 0.02 + bar * loopT + s * stepDur() + swingAt(s));
+    const out = await off.startRendering();
+    Export.wav(out, `loop-${S.bpm}bpm-${S.root}-${S.scale.toLowerCase()}.wav`);
+    $("msg").textContent = `Saved ${S.bars} bars (${dur.toFixed(1)} s).`;
+  }
+
+  // ---------- panel ----------
+  const fromLink = loadHash();
+  const groove = UI.section(panel, "Groove");
+  UI.slider(groove, { label: "Tempo", min: 60, max: 170, value: S.bpm, fmt: (v) => v + " bpm", onInput: (v) => { S.bpm = v; saveHash(); } });
+  UI.slider(groove, { label: "Swing", min: 0, max: 0.6, step: 0.01, value: S.swing, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (S.swing = v) });
+  UI.buttons(groove, [["Floor", () => preset("Floor")], ["Boom bap", () => preset("Boom bap")], ["Surprise me", () => preset("Random"), "on"], ["Clear", () => { grid.fill(0); refresh(); }]]);
+  const tone = UI.section(panel, "Notes");
+  UI.choice(tone, { label: "Scale", options: Object.keys(SCALES), value: S.scale, onPick: (v) => { S.scale = v; labels(); saveHash(); } });
+  UI.choice(tone, { label: "Key", options: Object.keys(ROOTS), value: S.root, onPick: (v) => { S.root = v; labels(); saveHash(); } });
+  UI.choice(tone, { label: "Voice", options: ["Pluck", "Saw", "Bell"], value: S.voice, onPick: (v) => { S.voice = v; saveHash(); } });
+  UI.slider(tone, { label: "Echo", min: 0, max: 0.8, step: 0.01, value: S.echo, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => (S.echo = v) });
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2 bars", n: 2 }, { label: "4 bars", n: 4 }, { label: "8 bars", n: 8 }],
+    sizeDefault: 1,
+    formats: [
+      ["WAV", (z) => { S.bars = z.n; renderWav(); }],
+      ["Copy link", () => navigator.clipboard.writeText(location.href).then(() => Export.toast("Link copied: it replays this loop"))],
+    ],
+    note: "WAV is rendered offline at 44.1 kHz, so it is clean even if your computer stutters.",
+  });
+
+  $("play").onclick = () => (playing ? stop() : start());
+  window.addEventListener("keydown", (e) => { if (e.code === "Space" && e.target.tagName !== "INPUT") { e.preventDefault(); if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur(); playing ? stop() : start(); } });
+  if (fromLink) refresh(); else preset("Random");
+  labels(); draw();
+})();
+</script>
+</body>
+</html>

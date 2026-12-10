@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Type Mirror · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #39ff88; }
+    .file { display: none; }
+    .words { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 13px var(--mono); width: 100%; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Drop a picture here, or turn on your camera. Nothing is uploaded anywhere.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Type <em>Mirror</em></h1><p class="sub">Pictures rebuilt from letters, the way terminals dreamed in 1975.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const RAMPS = {
+    Classic: " .:-=+*#%@",
+    Fine: " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+    Blocks: " ░▒▓█",
+    Binary: " .01",
+    Words: null,
+  };
+  const INKS = {
+    Phosphor: { bg: "#020a05", fg: [57, 255, 136], glow: true },
+    Amber: { bg: "#0d0700", fg: [255, 176, 0], glow: true },
+    Colour: { bg: "#06070b", fg: null, glow: false },
+    Paper: { bg: "#f4efe4", fg: [24, 24, 30], glow: false, invert: true },
+  };
+  const S = { source: "Orb", ramp: "Classic", ink: "Phosphor", cols: 110, contrast: 1.2, invert: false, words: "CURIOSITY CABINET " };
+  let rows = 50, cells = null, img = null, video = null, W = 0, H = 0;
+  const ASPECT = 4 / 3, CHAR = 0.55; // a character cell is about twice as tall as it is wide
+
+  const src = document.createElement("canvas"), sg = src.getContext("2d", { willReadFrequently: true });
+
+  // Built-in sources, computed per cell: return r,g,b in 0..1.
+  function orb(u, v, t) {
+    const x = (u - 0.5) * 2 * ASPECT, y = (v - 0.5) * 2, r2 = x * x + y * y;
+    if (r2 > 0.72) { // scattered stars that twinkle
+      const hs = Math.sin(Math.floor(u * 500) * 12.9898 + Math.floor(v * 500) * 78.233) * 43758.5453, f = hs - Math.floor(hs);
+      return f > 0.985 ? Array(3).fill(0.5 + 0.5 * Math.sin(t * 3 + f * 900)) : [0, 0, 0.04];
+    }
+    const R = 0.85, z = Math.sqrt(0.72 - r2), nx = x / R, ny = y / R, nz = z / R;
+    const lon = Math.atan2(x, z) + t * 0.4, lat = Math.asin(Math.max(-1, Math.min(1, ny)));
+    let lx = Math.cos(t * 0.3) * 0.6, ly = -0.45, lz = 0.66; const ll = Math.hypot(lx, ly, lz); lx /= ll; ly /= ll; lz /= ll;
+    const light = Math.max(0, nx * lx + ny * ly + nz * lz);
+    const band = 0.72 + 0.28 * Math.sin(lat * 9 + Math.sin(lon * 3) * 0.8), spot = Math.exp(-(((lon % 6.283) - 2) ** 2 + (lat - 0.3) ** 2) * 6);
+    const b = 0.1 + light * band * 0.95 + spot * 0.35 * light + Math.pow(1 - nz, 3) * 0.35;
+    return [b * 1.1, b * 0.8, b * 0.55 + 0.05];
+  }
+  function plasma(u, v, t) {
+    const a = Math.sin(u * 10 + t), b = Math.sin((v * 8 + t) * 0.9), c = Math.sin((u * 6 + v * 6 + t) * 0.7), d = Math.sin(Math.hypot(u - 0.5, v - 0.5) * 18 - t * 1.4);
+    const s = (a + b + c + d) / 4;
+    return [0.5 + 0.5 * Math.sin(s * 3), 0.5 + 0.5 * Math.sin(s * 3 + 2), 0.5 + 0.5 * Math.sin(s * 3 + 4)];
+  }
+
+  function sample(t) {
+    rows = Math.round((S.cols / ASPECT) * CHAR);
+    cells = new Float32Array(S.cols * rows * 4);
+    if (S.source === "Orb" || S.source === "Plasma") {
+      const f = S.source === "Orb" ? orb : plasma;
+      for (let y = 0; y < rows; y++) for (let x = 0; x < S.cols; x++) {
+        const [r, g, b] = f((x + 0.5) / S.cols, (y + 0.5) / rows, t), k = (y * S.cols + x) * 4;
+        cells[k] = r; cells[k + 1] = g; cells[k + 2] = b;
+      }
+    } else {
+      const el = S.source === "Camera" ? video : img;
+      src.width = S.cols; src.height = rows;
+      sg.fillStyle = "#000"; sg.fillRect(0, 0, S.cols, rows);
+      if (el) {
+        const ew = el.videoWidth || el.width, eh = el.videoHeight || el.height, s = Math.max(S.cols / ew, (rows / CHAR) / eh);
+        sg.save();
+        if (S.source === "Camera") { sg.translate(S.cols, 0); sg.scale(-1, 1); }
+        sg.scale(1, CHAR);
+        sg.drawImage(el, (S.cols - ew * s) / 2, (rows / CHAR - eh * s) / 2, ew * s, eh * s);
+        sg.restore();
+      }
+      const d = sg.getImageData(0, 0, S.cols, rows).data;
+      for (let i = 0; i < S.cols * rows; i++) { cells[i * 4] = d[i * 4] / 255; cells[i * 4 + 1] = d[i * 4 + 1] / 255; cells[i * 4 + 2] = d[i * 4 + 2] / 255; }
+    }
+    for (let i = 0; i < S.cols * rows; i++) {
+      const k = i * 4;
+      let L = 0.299 * cells[k] + 0.587 * cells[k + 1] + 0.114 * cells[k + 2];
+      L = Math.max(0, Math.min(1, (L - 0.5) * S.contrast + 0.5));
+      if (S.invert !== !!INKS[S.ink].invert) L = 1 - L;
+      cells[k + 3] = L;
+    }
+  }
+  function glyph(i, L) {
+    if (S.ramp === "Words") return L < 0.12 ? " " : (S.words || "?")[i % Math.max(1, S.words.length)];
+    const r = RAMPS[S.ramp];
+    return r[Math.min(r.length - 1, Math.floor(L * r.length))];
+  }
+  function lines() {
+    const out = [];
+    for (let y = 0; y < rows; y++) { let s = ""; for (let x = 0; x < S.cols; x++) { const i = y * S.cols + x; s += glyph(i, cells[i * 4 + 3]); } out.push(s); }
+    return out;
+  }
+
+  function paint(g, w, h) {
+    const ink = INKS[S.ink], cw = w / S.cols, ch = h / rows;
+    g.fillStyle = ink.bg; g.fillRect(0, 0, w, h);
+    g.font = `${Math.round(ch * 0.95)}px "Cascadia Code", Consolas, ui-monospace, monospace`;
+    g.textBaseline = "top"; g.textAlign = "center";
+    for (let y = 0; y < rows; y++) for (let x = 0; x < S.cols; x++) {
+      const i = y * S.cols + x, k = i * 4, L = cells[k + 3], c = glyph(i, L);
+      if (c === " ") continue;
+      if (ink.fg) {
+        const a = S.ramp === "Words" ? 0.35 + L * 0.65 : 0.55 + L * 0.45;
+        g.fillStyle = ink.invert ? `rgba(${ink.fg.join(",")},${0.4 + (1 - L) * 0.6})` : `rgba(${ink.fg.join(",")},${a})`;
+      } else {
+        const boost = 1.25; g.fillStyle = `rgb(${Math.min(255, cells[k] * 255 * boost)},${Math.min(255, cells[k + 1] * 255 * boost)},${Math.min(255, cells[k + 2] * 255 * boost)})`;
+      }
+      g.fillText(c, (x + 0.5) * cw, y * ch);
+    }
+    if (ink.glow) { // phosphor bloom: add a blurred copy of the text on top of itself
+      g.save(); g.filter = `blur(${ch * 0.5}px)`; g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.8;
+      g.drawImage(g.canvas, 0, 0); g.restore();
+    }
+  }
+  function html() {
+    const ink = INKS[S.ink], esc = (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c] || c);
+    let body = "";
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < S.cols; x++) {
+        const i = y * S.cols + x, k = i * 4, c = glyph(i, cells[k + 3]);
+        if (c === " " || ink.fg) { body += esc(c); continue; }
+        body += `<span style="color:rgb(${Math.round(cells[k] * 255)},${Math.round(cells[k + 1] * 255)},${Math.round(cells[k + 2] * 255)})">${esc(c)}</span>`;
+      }
+      body += "\n";
+    }
+    const fg = ink.fg ? `rgb(${ink.fg.join(",")})` : "#fff";
+    return `<!DOCTYPE html><meta charset="utf-8"><title>Type Mirror</title><body style="margin:0;background:${ink.bg};display:grid;place-items:center;min-height:100vh"><pre style="font:10px/1.0 Consolas,monospace;color:${fg};letter-spacing:0">${body}</pre></body>`;
+  }
+
+  let t = 0;
+  function frame(now) {
+    t = now / 1000;
+    if (S.source !== "Photo") { sample(t); paint(ctx, W, H); }
+    requestAnimationFrame(frame);
+  }
+  function redraw() { sample(t); paint(ctx, W, H); }
+  function resize() { ({ w: W, h: H } = UI.fit(cv, ASPECT)); redraw(); }
+
+  function loadPhoto(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const im = new Image();
+    im.onload = () => { img = im; setSource("Photo"); };
+    im.src = URL.createObjectURL(file);
+  }
+  async function camera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+      video = document.createElement("video"); video.srcObject = stream; video.muted = true; video.playsInline = true; await video.play();
+      setSource("Camera");
+    } catch (e) { Export.toast("No camera available"); srcCh.set(S.source); }
+  }
+  function setSource(v) {
+    if (v !== "Camera" && video) { video.srcObject.getTracks().forEach((tr) => tr.stop()); video = null; }
+    S.source = v; srcCh.set(v); redraw();
+  }
+  const stage = cv.parentElement;
+  stage.addEventListener("dragover", (e) => e.preventDefault());
+  stage.addEventListener("drop", (e) => { e.preventDefault(); loadPhoto(e.dataTransfer.files[0]); });
+
+  const so = UI.section(panel, "Source");
+  const file = UI.el("input", "file"); file.type = "file"; file.accept = "image/*"; so.appendChild(file);
+  file.onchange = () => loadPhoto(file.files[0]);
+  const srcCh = UI.choice(so, { options: ["Orb", "Plasma", "Photo", "Camera"], value: S.source, onPick: (v) => {
+    if (v === "Photo") { if (img) setSource("Photo"); else { srcCh.set(S.source); file.click(); } }
+    else if (v === "Camera") { srcCh.set(S.source); camera(); }
+    else setSource(v);
+  } });
+  const ty = UI.section(panel, "Type");
+  UI.choice(ty, { options: Object.keys(RAMPS), value: S.ramp, onPick: (v) => { S.ramp = v; words.style.display = v === "Words" ? "" : "none"; redraw(); } });
+  const words = UI.el("input", "words"); words.value = S.words; words.style.display = "none"; ty.appendChild(words);
+  words.oninput = () => { S.words = words.value; redraw(); };
+  UI.slider(ty, { label: "Columns", min: 40, max: 220, value: S.cols, onInput: (v) => { S.cols = v; redraw(); } });
+  UI.slider(ty, { label: "Contrast", min: 0.5, max: 3, step: 0.05, value: S.contrast, fmt: (v) => v.toFixed(2), onInput: (v) => { S.contrast = v; redraw(); } });
+  UI.toggle(ty, { label: "Invert", value: S.invert, onToggle: (v) => { S.invert = v; redraw(); } });
+  const ink = UI.section(panel, "Screen");
+  UI.choice(ink, { options: Object.keys(INKS), value: S.ink, onPick: (v) => { S.ink = v; redraw(); } });
+
+  const stamp = () => `type-mirror-${Export.stamp()}`;
+  UI.exporter(panel, {
+    formats: [
+      ["PNG", () => Export.render(2800, Math.round(2800 / ASPECT), paint, stamp() + ".png")],
+      ["Text", () => Export.text(lines().join("\n"), stamp() + ".txt")],
+      ["HTML", () => Export.text(html(), stamp() + ".html", "text/html")],
+      ["Copy", () => navigator.clipboard.writeText(lines().join("\n")).then(() => Export.toast("Copied as text"))],
+    ],
+    note: "Saves the frame on screen. Text is plain; HTML keeps the colours.",
+  });
+
+  UI.onResize(resize);
+  resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

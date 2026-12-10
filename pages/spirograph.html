@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gear Garden · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #ff7ad9; }
+    .layers { display: flex; gap: 6px; flex-wrap: wrap; }
+    .layers .lay { width: 34px; height: 34px; border-radius: 10px; border: 2px solid var(--line); background: var(--panel-2); cursor: pointer; display: grid; place-items: center; font: 600 12px var(--mono); color: #0b0d12; }
+    .layers .lay.on { border-color: var(--text); }
+    .layers .add { color: var(--muted); font-size: 18px; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">A wheel rolls inside a ring; a pen in the wheel draws. Stack layers to build a rosette.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Gear <em>Garden</em></h1><p class="sub">The toy with the pinholes, but the gears never slip.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const PALETTES = {
+    Neon: ["#ff4fd8", "#7cc4ff", "#ffd166", "#6be3a5", "#b48cff", "#ff8a5c"],
+    Ember: ["#ff5e3a", "#ffb03a", "#ffe08a", "#ff2e63", "#c2185b", "#fff1c1"],
+    Ocean: ["#00d4ff", "#3a86ff", "#8ecae6", "#2ec4b6", "#cbf3f0", "#5e60ce"],
+    Ink: ["#1d3557", "#c1121f", "#2a9d8f", "#6a4c93", "#e76f51", "#264653"],
+  };
+  const BGS = { Night: "#0a0b12", Paper: "#f4eee2", Black: "#000000" };
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+  const S = { ring: 120, palette: "Neon", bg: "Night", glow: true, width: 1.4, layers: [], cur: 0 };
+  let progress = 1, animStart = 0;
+
+  function newLayer(i) {
+    return { r: 20 + Math.floor(Math.random() * (S.ring - 30)), d: +(0.45 + Math.random() * 0.6).toFixed(2), phase: Math.floor(Math.random() * 360), c: i % 6 };
+  }
+  function randomize() {
+    S.layers = [...Array(2 + Math.floor(Math.random() * 3))].map((_, i) => newLayer(i));
+    S.cur = 0; sync(); draw(true);
+  }
+
+  // Points of one hypotrochoid, in units of ring teeth, centred on 0,0.
+  function curve(L) {
+    const R = S.ring, r = Math.min(L.r, R - 2), d = L.d * r, k = (R - r) / r;
+    const tEnd = 2 * Math.PI * r / gcd(R, r), n = Math.min(60000, Math.ceil(tEnd / 0.015));
+    const ph = L.phase * Math.PI / 180, pts = new Float32Array((n + 1) * 2);
+    for (let i = 0; i <= n; i++) {
+      const t = (i / n) * tEnd;
+      const x = (R - r) * Math.cos(t) + d * Math.cos(k * t), y = (R - r) * Math.sin(t) - d * Math.sin(k * t);
+      pts[i * 2] = x * Math.cos(ph) - y * Math.sin(ph);
+      pts[i * 2 + 1] = x * Math.sin(ph) + y * Math.cos(ph);
+    }
+    return pts;
+  }
+  const extent = () => Math.max(...S.layers.map((L) => S.ring - Math.min(L.r, S.ring - 2) + L.d * Math.min(L.r, S.ring - 2)), 1);
+  const lightBg = () => S.bg === "Paper";
+
+  function paint(g, W, H, prog = 1) {
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = BGS[S.bg]; g.fillRect(0, 0, W, H);
+    const sc = (Math.min(W, H) * 0.46) / extent(), unit = Math.min(W, H) / 1000;
+    g.save(); g.translate(W / 2, H / 2);
+    g.lineJoin = g.lineCap = "round";
+    if (S.glow && !lightBg()) g.globalCompositeOperation = "lighter";
+    const total = S.layers.length;
+    S.layers.forEach((L, li) => {
+      const part = Math.max(0, Math.min(1, prog * total - li));
+      if (part <= 0) return;
+      const pts = curve(L), n = Math.floor((pts.length / 2 - 1) * part);
+      g.beginPath(); g.moveTo(pts[0] * sc, pts[1] * sc);
+      for (let i = 1; i <= n; i++) g.lineTo(pts[i * 2] * sc, pts[i * 2 + 1] * sc);
+      g.strokeStyle = PALETTES[S.palette][L.c];
+      if (S.glow && !lightBg()) {
+        g.globalAlpha = 0.18; g.lineWidth = S.width * unit * 5; g.stroke();
+      }
+      g.globalAlpha = lightBg() ? 0.85 : 0.9; g.lineWidth = S.width * unit; g.stroke();
+      g.globalAlpha = 1;
+    });
+    g.restore();
+  }
+
+  let W = 0, H = 0;
+  function resize() { ({ w: W, h: H } = UI.fit(cv, 1)); draw(); }
+  function draw(animate) {
+    if (animate) { animStart = performance.now(); if (progress >= 1) { progress = 0; requestAnimationFrame(tick); } }
+    else if (progress >= 1) paint(ctx, W, H, 1);
+  }
+  function tick() {
+    progress = Math.min(1, (performance.now() - animStart) / (1400 + 500 * S.layers.length));
+    paint(ctx, W, H, 1 - Math.pow(1 - progress, 2));
+    if (progress < 1) requestAnimationFrame(tick);
+  }
+
+  function svg() {
+    const N = 1000, sc = (N * 0.46) / extent();
+    const paths = S.layers.map((L) => {
+      const pts = curve(L);
+      let d = `M${(pts[0] * sc + N / 2).toFixed(1)} ${(pts[1] * sc + N / 2).toFixed(1)}`;
+      for (let i = 2; i < pts.length; i += 4) d += `L${(pts[i] * sc + N / 2).toFixed(1)} ${(pts[i + 1] * sc + N / 2).toFixed(1)}`;
+      return `<path d="${d}" stroke="${PALETTES[S.palette][L.c]}" stroke-width="${S.width}" fill="none" stroke-linejoin="round" opacity="0.9"/>`;
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N} ${N}" width="${N}" height="${N}"><rect width="100%" height="100%" fill="${BGS[S.bg]}"/>${paths.join("")}</svg>`;
+  }
+
+  // ---------- panel ----------
+  const layerSec = UI.section(panel, "Layers");
+  const layersEl = UI.el("div", "layers"); layerSec.appendChild(layersEl);
+  layersEl.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.classList.contains("add")) { if (S.layers.length < 8) { S.layers.push(newLayer(S.layers.length)); S.cur = S.layers.length - 1; sync(); draw(); } return; }
+    S.cur = +b.dataset.i; sync();
+  };
+  const wheel = UI.slider(layerSec, { label: "Wheel teeth", min: 8, max: 140, value: 50, onInput: (v) => { cur().r = v; draw(); } });
+  const pen = UI.slider(layerSec, { label: "Pen hole", min: 0.05, max: 1.5, step: 0.01, value: 0.7, fmt: (v) => v.toFixed(2), onInput: (v) => { cur().d = v; draw(); } });
+  const phase = UI.slider(layerSec, { label: "Turn", min: 0, max: 359, value: 0, fmt: (v) => v + "°", onInput: (v) => { cur().phase = v; draw(); } });
+  UI.buttons(layerSec, [["Next colour", () => { cur().c = (cur().c + 1) % 6; sync(); draw(); }], ["Delete layer", () => { if (S.layers.length > 1) { S.layers.splice(S.cur, 1); S.cur = Math.max(0, S.cur - 1); sync(); draw(); } }]]);
+  const cur = () => S.layers[S.cur];
+  function sync() {
+    layersEl.innerHTML = S.layers.map((L, i) => `<button class="lay ${i === S.cur ? "on" : ""}" data-i="${i}" style="background:${PALETTES[S.palette][L.c]}">${i + 1}</button>`).join("") + (S.layers.length < 8 ? `<button class="lay add">+</button>` : "");
+    wheel.input.max = S.ring - 4; wheel.set(cur().r); pen.set(cur().d); phase.set(cur().phase);
+  }
+
+  const look = UI.section(panel, "Look");
+  UI.choice(look, { label: "Ring teeth", options: [96, 105, 120, 144], value: S.ring, onPick: (v) => { S.ring = +v; S.layers.forEach((L) => (L.r = Math.min(L.r, S.ring - 4))); sync(); draw(); } });
+  UI.swatches(look, { label: "Inks", palettes: PALETTES, value: S.palette, onPick: (p) => { S.palette = p; if (p === "Ink" && S.bg !== "Paper") { S.bg = "Paper"; bgCh.set("Paper"); } sync(); draw(); } });
+  const bgCh = UI.choice(look, { label: "Paper", options: Object.keys(BGS), value: S.bg, onPick: (v) => { S.bg = v; draw(); } });
+  UI.slider(look, { label: "Line", min: 0.5, max: 5, step: 0.1, value: S.width, fmt: (v) => v.toFixed(1), onInput: (v) => { S.width = v; draw(); } });
+  UI.toggle(look, { label: "Glow on dark paper", value: S.glow, onToggle: (v) => { S.glow = v; draw(); } });
+  UI.buttons(look, [["Shuffle", randomize, "on"], ["Draw again", () => draw(true)]]);
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2048²", n: 2048 }, { label: "4096²", n: 4096 }],
+    formats: [
+      ["PNG", (z) => Export.render(z.n, z.n, (g, w, h) => paint(g, w, h), `gear-garden-${Export.stamp()}.png`)],
+      ["SVG", () => Export.svg(svg(), `gear-garden-${Export.stamp()}.svg`)],
+    ],
+    note: "SVG keeps every line sharp, ready for a pen plotter or a laser cutter.",
+  });
+
+  UI.onResize(resize);
+  randomize(); resize(); draw(true);
+})();
+</script>
+</body>
+</html>

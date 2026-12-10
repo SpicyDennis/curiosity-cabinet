@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mirror Paint · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #5ee7ff; }
+    #cv { cursor: crosshair; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Draw anywhere. Every stroke is copied around the centre. Ctrl+Z undoes.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Mirror <em>Paint</em></h1><p class="sub">Scribble once, get a snowflake.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const PALETTES = {
+    Rainbow: ["#ff4f7b", "#ffd166", "#6be3a5", "#5ee7ff", "#b48cff"],
+    Frost: ["#e0fbff", "#5ee7ff", "#3a86ff", "#c8b6ff"],
+    Lava: ["#ffe08a", "#ff8a3d", "#ff3d3d", "#b0005a"],
+    Garden: ["#c7f464", "#4ecdc4", "#ff6b6b", "#ffe66d"],
+  };
+  const S = { sym: 8, mirror: true, size: 5, brush: "Neon", palette: "Rainbow", paper: "Dark" };
+  const strokes = [];
+  let W = 0, H = 0, live = null;
+
+  const hsl = (h) => `hsl(${((h % 360) + 360) % 360} 95% 62%)`;
+  function strokeColor(s, i) {
+    if (s.palette === "Rainbow") return hsl(s.h + i * 1.2);
+    const p = PALETTES[s.palette];
+    return p[s.ci % p.length];
+  }
+
+  // Draw segment i-1 → i of stroke s in all of its mirrored copies.
+  function segment(g, s, i, W, H) {
+    const R = Math.min(W, H) / 2, cx = W / 2, cy = H / 2, u = Math.min(W, H) / 1000;
+    const x0 = s.pts[i * 2 - 2], y0 = s.pts[i * 2 - 1], x1 = s.pts[i * 2], y1 = s.pts[i * 2 + 1];
+    const col = strokeColor(s, i), w = s.size * u;
+    for (let k = 0; k < s.sym; k++) {
+      const a = (k / s.sym) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+      for (let m = 0; m < (s.mirror ? 2 : 1); m++) {
+        const f = m ? -1 : 1;
+        const ax = cx + (x0 * c - y0 * f * sn) * R, ay = cy + (x0 * sn + y0 * f * c) * R;
+        const bx = cx + (x1 * c - y1 * f * sn) * R, by = cy + (x1 * sn + y1 * f * c) * R;
+        if (s.brush === "Dots") {
+          if (i % 3) continue;
+          g.fillStyle = col; g.beginPath(); g.arc(bx, by, w * 0.9, 0, 7); g.fill();
+        } else {
+          g.strokeStyle = col;
+          if (s.brush === "Neon") {
+            g.globalAlpha = 0.16; g.lineWidth = w * 4; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+            g.globalAlpha = 1;
+          }
+          g.lineWidth = w; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+        }
+      }
+    }
+  }
+
+  function background(g, W, H, transparent) {
+    g.globalCompositeOperation = "source-over";
+    g.clearRect(0, 0, W, H);
+    if (transparent) return;
+    if (S.paper === "Dark") {
+      const gr = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+      gr.addColorStop(0, "#121626"); gr.addColorStop(1, "#05060b");
+      g.fillStyle = gr;
+    } else g.fillStyle = "#f6f1e7";
+    g.fillRect(0, 0, W, H);
+  }
+  function paintAll(g, W, H, transparent) {
+    background(g, W, H, transparent);
+    g.lineCap = g.lineJoin = "round";
+    for (const s of strokes) {
+      g.globalCompositeOperation = s.brush === "Neon" && s.paper === "Dark" && !transparent ? "lighter" : "source-over";
+      for (let i = 1; i < s.pts.length / 2; i++) segment(g, s, i, W, H);
+    }
+    g.globalCompositeOperation = "source-over";
+  }
+  function guides() {
+    if (strokes.length) return;
+    ctx.save(); ctx.translate(W / 2, H / 2);
+    ctx.strokeStyle = S.paper === "Dark" ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.08)"; ctx.lineWidth = 1;
+    const R = Math.min(W, H) / 2;
+    for (let k = 0; k < S.sym; k++) {
+      const a = (k / S.sym) * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function redraw() { paintAll(ctx, W, H); guides(); }
+  function resize() { ({ w: W, h: H } = UI.fit(cv, 1)); redraw(); }
+
+  function toLocal(e) {
+    const p = UI.at(cv, e);
+    return [(p.x - 0.5) * 2, (p.y - 0.5) * 2];
+  }
+  function begin(x, y) {
+    live = { pts: [x, y], sym: S.sym, mirror: S.mirror, size: S.size, brush: S.brush, palette: S.palette, paper: S.paper, h: Math.random() * 360, ci: strokes.length };
+    if (!strokes.length) paintAll(ctx, W, H);
+    strokes.push(live);
+  }
+  function extend(x, y) {
+    const n = live.pts.length;
+    const dx = x - live.pts[n - 2], dy = y - live.pts[n - 1];
+    if (dx * dx + dy * dy < 0.00004) return;
+    live.pts.push(x, y);
+    ctx.globalCompositeOperation = live.brush === "Neon" && live.paper === "Dark" ? "lighter" : "source-over";
+    ctx.lineCap = "round";
+    segment(ctx, live, live.pts.length / 2 - 1, W, H);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); begin(...toLocal(e)); });
+  cv.addEventListener("pointermove", (e) => { if (live) extend(...toLocal(e)); });
+  const end = () => { if (live && live.pts.length < 4) { strokes.pop(); redraw(); } live = null; };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+  window.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); } });
+
+  function undo() { strokes.pop(); redraw(); }
+  function clear() { strokes.length = 0; redraw(); }
+
+  // A few wandering strokes for anyone who would rather not draw.
+  function doodle() {
+    for (let n = 0; n < 5; n++) {
+      let r = 0.1 + Math.random() * 0.8, a = Math.random() * 0.8, dr = 0, da = 0;
+      begin(Math.cos(a) * r, Math.sin(a) * r);
+      for (let i = 0; i < 70; i++) {
+        dr = dr * 0.9 + (Math.random() - 0.5) * 0.012; da = da * 0.9 + (Math.random() - 0.5) * 0.03;
+        r = Math.max(0.03, Math.min(0.95, r + dr)); a += da;
+        live.pts.push(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      live = null;
+    }
+    redraw();
+  }
+
+  // ---------- panel ----------
+  const sym = UI.section(panel, "Symmetry");
+  UI.slider(sym, { label: "Copies", min: 1, max: 24, value: S.sym, onInput: (v) => { S.sym = v; if (!strokes.length) redraw(); } });
+  UI.toggle(sym, { label: "Mirror each copy", value: S.mirror, onToggle: (v) => (S.mirror = v) });
+  const br = UI.section(panel, "Brush");
+  UI.choice(br, { options: ["Neon", "Ink", "Dots"], value: S.brush, onPick: (v) => (S.brush = v) });
+  UI.slider(br, { label: "Size", min: 1, max: 30, value: S.size, onInput: (v) => (S.size = v) });
+  UI.swatches(br, { label: "Colours", palettes: PALETTES, value: S.palette, onPick: (p) => (S.palette = p) });
+  UI.choice(br, { label: "Paper", options: ["Dark", "Light"], value: S.paper, onPick: (v) => { S.paper = v; strokes.forEach((s) => (s.paper = v)); redraw(); } });
+  UI.buttons(br, [["Undo", undo], ["Clear", clear], ["Doodle for me", doodle, "on"]]);
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2048²", n: 2048 }, { label: "4096²", n: 4096 }],
+    formats: [
+      ["PNG", (z) => Export.render(z.n, z.n, (g, w, h) => paintAll(g, w, h), `mirror-paint-${Export.stamp()}.png`)],
+      ["Clear PNG", (z) => Export.render(z.n, z.n, (g, w, h) => paintAll(g, w, h, true), `mirror-paint-clear-${Export.stamp()}.png`)],
+    ],
+    note: "Re-drawn from your strokes at full size, so it stays crisp. Clear PNG has a see-through background, handy for stickers.",
+  });
+
+  UI.onResize(resize);
+  resize(); doodle();
+})();
+</script>
+</body>
+</html>

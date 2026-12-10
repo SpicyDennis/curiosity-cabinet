@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sprite Forge · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #ff6b6b; }
+    #cv { cursor: pointer; image-rendering: pixelated; }
+    #big { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 10px; background: #0b0d12; border: 1px solid var(--line); }
+    .seed { font: 12px var(--mono); color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Click a creature to inspect it. Kept ones (★) survive a reroll.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Sprite <em>Forge</em></h1><p class="sub">Coin-flip pixels, folded in half like an ink blot. Somehow they all look alive.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const S = { kind: "Critters", n: 12, cols: 6, rows: 4, bg: "#10131c" };
+  let sprites = [], sel = 0, frame = 0, W = 0, H = 0;
+
+  function make(seed, kind = S.kind, n = S.n) {
+    const r = seeded(seed), cells = new Int8Array(n * n), half = Math.ceil(n / 2);
+    const quad = kind === "Runes";
+    for (let y = 1; y < n - 1; y++) for (let x = 1; x < half; x++) {
+      const cx = (half - x) / half, cy = Math.abs(y - n / 2) / (n / 2);
+      let p = kind === "Ships" ? 0.75 - cx * 0.6 - Math.abs(y / n - 0.6) * 0.5 : 0.62 - cx * 0.25 - cy * 0.3;
+      if (quad) p = 0.5;
+      if (quad && y > n / 2) continue;
+      if (r() < p) cells[y * n + x] = r() < 0.18 ? 2 : r() < 0.3 ? 3 : 1;
+    }
+    // Fold left → right (and top → bottom for runes).
+    for (let y = 0; y < n; y++) for (let x = 0; x < half; x++) cells[y * n + (n - 1 - x)] = cells[y * n + x];
+    if (quad) for (let y = 0; y < n / 2; y++) for (let x = 0; x < n; x++) cells[(n - 1 - y) * n + x] = cells[y * n + x];
+    // Eyes: a symmetric pair in the upper body, if there is body there.
+    if (kind === "Critters") {
+      const ey = Math.floor(n * (0.3 + r() * 0.15)), ex = Math.floor(half - 1 - r() * (half / 2));
+      if (cells[ey * n + ex]) { cells[ey * n + ex] = 4; cells[ey * n + (n - 1 - ex)] = 4; }
+    }
+    // Outline: any empty cell touching the body.
+    const out = new Int8Array(cells);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (cells[y * n + x]) continue;
+      if ((x > 0 && cells[y * n + x - 1] > 0) || (x < n - 1 && cells[y * n + x + 1] > 0) || (y > 0 && cells[(y - 1) * n + x] > 0) || (y < n - 1 && cells[(y + 1) * n + x] > 0)) out[y * n + x] = -1;
+    }
+    const h = Math.floor(r() * 360), h2 = (h + 140 + r() * 80) % 360;
+    const pal = { 1: `hsl(${h} 70% 58%)`, 2: `hsl(${h} 85% 76%)`, 3: `hsl(${h2} 80% 62%)`, 4: "#ffffff", "-1": `hsl(${h} 45% 14%)` };
+    if (quad) { pal[2] = pal[3] = pal[1]; }
+    return { seed, kind, n, cells: out, pal, kept: false };
+  }
+
+  // Frame 1 wiggles the bottom quarter (legs, engines) outwards by one pixel.
+  function cellAt(s, x, y, f) {
+    const n = s.n;
+    if (f && s.kind !== "Runes" && y >= n * 0.72) {
+      const sx = x < n / 2 ? x + 1 : x - 1;
+      if (sx < 0 || sx >= n) return 0;
+      return s.cells[y * n + sx];
+    }
+    if (f && s.kind === "Runes") return s.cells[y * n + x] === 1 ? 2 : s.cells[y * n + x];
+    return s.cells[y * n + x];
+  }
+  function drawSprite(g, s, ox, oy, px, f) {
+    for (let y = 0; y < s.n; y++) for (let x = 0; x < s.n; x++) {
+      const v = cellAt(s, x, y, f);
+      if (!v) continue;
+      g.fillStyle = s.kind === "Runes" && f && v === 2 ? `hsl(${parseInt(s.pal[1].slice(4))} 90% 75%)` : s.pal[v];
+      g.fillRect(ox + x * px, oy + y * px, px, px);
+    }
+  }
+
+  function layout(w) { const cell = Math.floor(w / S.cols); const px = Math.max(1, Math.floor((cell * 0.72) / S.n)); return { cell, px }; }
+  function paintSheet(g, w, h, f, transparent) {
+    const { cell, px } = layout(w);
+    g.clearRect(0, 0, w, h);
+    if (!transparent) { g.fillStyle = S.bg; g.fillRect(0, 0, w, h); }
+    sprites.forEach((s, i) => {
+      const cx = (i % S.cols) * cell, cy = Math.floor(i / S.cols) * cell, size = s.n * px;
+      const bob = !transparent && f && i % 2 ? -px : 0;
+      if (!transparent) {
+        g.fillStyle = i === sel ? "rgba(255,107,107,.14)" : "rgba(255,255,255,.025)";
+        g.fillRect(cx + 4, cy + 4, cell - 8, cell - 8);
+        if (s.kept) { g.fillStyle = "#ffd166"; g.font = `${Math.round(cell * 0.12)}px sans-serif`; g.fillText("★", cx + 10, cy + cell * 0.16); }
+      }
+      drawSprite(g, s, cx + Math.floor((cell - size) / 2), cy + Math.floor((cell - size) / 2) + bob, px, f);
+    });
+  }
+
+  const big = UI.el("canvas"); big.id = "big";
+  const seedEl = UI.el("div", "seed");
+  function paintBig() {
+    const s = sprites[sel], N = 480; big.width = big.height = N;
+    const g = big.getContext("2d"), px = Math.floor(N / (s.n + 4)), o = Math.floor((N - px * s.n) / 2);
+    g.fillStyle = "#0b0d12"; g.fillRect(0, 0, N, N);
+    drawSprite(g, s, o, o, px, frame);
+    seedEl.textContent = `${s.kind.toLowerCase()} #${s.seed}`;
+  }
+  function render() { paintSheet(ctx, W, H, frame); paintBig(); }
+
+  function roll() {
+    const n = S.cols * S.rows;
+    sprites = [...Array(n)].map((_, i) => (sprites[i] && sprites[i].kept ? sprites[i] : make((Math.random() * 1e9) | 0)));
+    render();
+  }
+  function resize() { ({ w: W, h: H } = UI.fit(cv, S.cols / S.rows)); ctx.imageSmoothingEnabled = false; render(); }
+
+  cv.addEventListener("pointerdown", (e) => {
+    const p = UI.at(cv, e), i = Math.floor(p.y * S.rows) * S.cols + Math.floor(p.x * S.cols);
+    if (sprites[i]) { if (sel === i) sprites[i].kept = !sprites[i].kept; sel = i; render(); }
+  });
+  setInterval(() => { frame ^= 1; render(); }, 420);
+
+  const sec = UI.section(panel, "Inspect");
+  sec.append(big, seedEl);
+  UI.buttons(sec, [["★ Keep", () => { sprites[sel].kept = !sprites[sel].kept; render(); }], ["Mutate", () => { const s = sprites[sel]; sprites[sel] = make(s.seed + 1 + ((Math.random() * 99) | 0), s.kind, s.n); render(); }]]);
+  const forge = UI.section(panel, "Forge");
+  UI.choice(forge, { options: ["Critters", "Ships", "Runes"], value: S.kind, onPick: (v) => { S.kind = v; roll(); } });
+  UI.choice(forge, { label: "Pixels", options: [8, 10, 12, 16], value: S.n, onPick: (v) => { S.n = +v; sprites.forEach((s) => (s.kept = false)); roll(); } });
+  UI.buttons(forge, [["Reroll", roll, "on"], ["Unkeep all", () => { sprites.forEach((s) => (s.kept = false)); render(); }]]);
+
+  function strip(s, scale) {
+    Export.render(s.n * scale * 2, s.n * scale, (g) => { drawSprite(g, s, 0, 0, scale, 0); drawSprite(g, s, s.n * scale, 0, scale, 1); }, `sprite-${s.seed}-strip.png`);
+  }
+  UI.exporter(panel, {
+    sizes: [{ label: "×8", k: 8 }, { label: "×16", k: 16 }, { label: "×1", k: 1 }],
+    formats: [
+      ["This one", (z) => Export.render(sprites[sel].n * z.k, sprites[sel].n * z.k, (g) => drawSprite(g, sprites[sel], 0, 0, z.k, 0), `sprite-${sprites[sel].seed}.png`)],
+      ["2-frame strip", (z) => strip(sprites[sel], z.k)],
+      ["Whole sheet", (z) => { const c = S.n + 2; Export.render(S.cols * c * z.k, S.rows * c * z.k, (g) => sprites.forEach((s, i) => drawSprite(g, s, ((i % S.cols) * c + 1) * z.k, (Math.floor(i / S.cols) * c + 1) * z.k, z.k, 0)), `sprite-sheet-${Export.stamp()}.png`); }],
+    ],
+    note: "Transparent, pixel-perfect PNGs. ×1 is game-ready; the strip is an idle animation.",
+  });
+
+  UI.onResize(resize);
+  roll(); resize();
+})();
+</script>
+</body>
+</html>

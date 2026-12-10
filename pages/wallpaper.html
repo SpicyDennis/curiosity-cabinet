@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wallpaper Weather · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #7ef0c8; }
+    #cv { cursor: grab; }
+    #cv:active { cursor: grabbing; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Drag the light around. Pick a screen size, then save it full resolution.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Wallpaper <em>Weather</em></h1><p class="sub">Soft light, made fresh for your exact screen.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const PALETTES = {
+    Lagoon: ["#03111f", "#00c2a8", "#2f6bff", "#7ef0c8", "#a855f7"],
+    Peach: ["#2a0f1f", "#ff7a59", "#ffb36b", "#ff4f8b", "#ffd6a5"],
+    Aurora: ["#020814", "#2cff9b", "#00b3ff", "#9b5cff", "#e0ff6b"],
+    Dusk: ["#120b2e", "#ff6b9d", "#6a4cff", "#ffb347", "#3ad1ff"],
+    Paper: ["#f3ede2", "#d9c7a7", "#9fb7a2", "#e3a587", "#6f8fb3"],
+  };
+  const SIZES = { Phone: [1179, 2556], Desktop: [2560, 1440], "4K": [3840, 2160], Square: [2048, 2048], Ultrawide: [3440, 1440] };
+  const S = { style: "Mesh", palette: "Lagoon", size: "Desktop", grain: 0.35, soft: 0.6, breathe: true, seed: 1 };
+  let blobs = [], W = 0, H = 0, t0 = performance.now();
+
+  function shuffle() {
+    S.seed = (Math.random() * 1e9) | 0;
+    const r = seeded(S.seed);
+    blobs = [...Array(5)].map((_, i) => ({ x: r(), y: r(), r: 0.22 + r() * 0.3, c: 1 + (i % 4), ph: r() * 6 }));
+  }
+  const aspect = () => SIZES[S.size][0] / SIZES[S.size][1];
+
+  let grainTile = null;
+  function grainPattern(g) {
+    if (!grainTile) {
+      grainTile = document.createElement("canvas"); grainTile.width = grainTile.height = 256;
+      const gg = grainTile.getContext("2d"), d = gg.createImageData(256, 256);
+      for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+      gg.putImageData(d, 0, 0);
+    }
+    return g.createPattern(grainTile, "repeat");
+  }
+
+  function mesh(g, w, h, time) {
+    const P = PALETTES[S.palette], m = Math.max(w, h);
+    g.fillStyle = P[0]; g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+    for (const b of blobs) {
+      const x = (b.x + (S.breathe ? Math.sin(time * 0.25 + b.ph) * 0.04 : 0)) * w, y = (b.y + (S.breathe ? Math.cos(time * 0.2 + b.ph) * 0.04 : 0)) * h;
+      const gr = g.createRadialGradient(x, y, 0, x, y, b.r * m);
+      gr.addColorStop(0, P[b.c]); gr.addColorStop(1, P[b.c] + "00");
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    }
+  }
+  function aurora(g, w, h, time) {
+    const P = PALETTES[S.palette], r = seeded(S.seed);
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, P[0]); sky.addColorStop(1, "#000");
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    g.fillStyle = "#fff";
+    for (let i = 0; i < 300; i++) { g.globalAlpha = r() * 0.7; const s = r() * 1.6 * (w / 1500) + 0.5; g.fillRect(r() * w, r() * h, s, s); }
+    g.globalAlpha = 1; g.globalCompositeOperation = "lighter";
+    blobs.slice(0, 3).forEach((b, k) => {
+      const col = P[b.c], step = Math.max(1, w / 500), base = (0.25 + b.y * 0.4) * h, len = (0.25 + b.r * 0.4) * h;
+      for (let x = 0; x < w; x += step) {
+        const u = x / w, y = base + Math.sin(u * 5 + b.ph + time * 0.15) * h * 0.06 + Math.sin(u * 13 + b.ph * 2 - time * 0.1) * h * 0.025 + (b.x - 0.5) * h * 0.2;
+        const fl = 0.5 + 0.5 * Math.sin(u * 40 + b.ph * 7 + time * 0.6);
+        const gr = g.createLinearGradient(0, y - len, 0, y);
+        gr.addColorStop(0, col + "00"); gr.addColorStop(0.8, col + "22"); gr.addColorStop(1, col + "88");
+        g.globalAlpha = 0.25 + fl * 0.35; g.fillStyle = gr; g.fillRect(x, y - len, step + 0.5, len);
+      }
+    });
+    g.globalAlpha = 1;
+  }
+  function dunes(g, w, h, time) {
+    const P = PALETTES[S.palette];
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, P[0]); sky.addColorStop(1, P[2]);
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    const sb = blobs[0], m = Math.min(w, h);
+    g.fillStyle = P[4]; g.globalAlpha = 0.9; g.beginPath(); g.arc(sb.x * w, (0.15 + sb.y * 0.35) * h, m * 0.12, 0, 7); g.fill(); g.globalAlpha = 1;
+    for (let k = 0; k < 6; k++) {
+      const b = blobs[k % blobs.length], base = h * (0.45 + k * 0.1), amp = h * (0.08 - k * 0.008);
+      g.beginPath(); g.moveTo(0, h);
+      for (let x = 0; x <= w; x += w / 200) {
+        const u = x / w;
+        g.lineTo(x, base + Math.sin(u * (2 + k) + b.ph + time * 0.05 * (k + 1)) * amp + Math.sin(u * (7 + k * 2) + b.ph * 3) * amp * 0.3);
+      }
+      g.lineTo(w, h); g.closePath();
+      const gr = g.createLinearGradient(0, base - amp, 0, h);
+      gr.addColorStop(0, P[1 + (k % 4)]); gr.addColorStop(1, P[0]);
+      g.globalAlpha = 0.55 + k * 0.08; g.fillStyle = gr; g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+  const STYLES = { Mesh: mesh, Aurora: aurora, Dunes: dunes };
+
+  function paint(g, w, h, time = (performance.now() - t0) / 1000) {
+    // Draw sharp, then blur it into itself; blur scales with the image so every size looks the same.
+    const tmp = document.createElement("canvas"); tmp.width = w; tmp.height = h;
+    const tg = tmp.getContext("2d");
+    STYLES[S.style](tg, w, h, time);
+    tg.globalCompositeOperation = "source-over";
+    g.save();
+    g.filter = `blur(${(S.soft * Math.max(w, h)) / (S.style === "Mesh" ? 25 : 180)}px)`;
+    g.drawImage(tmp, 0, 0);
+    g.restore();
+    // Blur darkens the edges; paint the unblurred image under it with a soft mask to keep them full.
+    g.globalCompositeOperation = "destination-over"; g.drawImage(tmp, 0, 0);
+    g.globalCompositeOperation = "overlay"; g.globalAlpha = S.grain * 0.5;
+    g.fillStyle = grainPattern(g); g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  }
+
+  function resize() {
+    // Preview renders at a lower resolution: it is soft anyway, and this keeps it smooth.
+    const f = UI.fit(cv, aspect());
+    W = cv.width = Math.round(f.w / 2); H = cv.height = Math.round(f.h / 2);
+    paint(ctx, W, H);
+  }
+  let last = 0;
+  function loop(now) {
+    if (S.breathe && now - last > 50) { last = now; paint(ctx, W, H); }
+    requestAnimationFrame(loop);
+  }
+
+  let drag = null;
+  cv.addEventListener("pointerdown", (e) => {
+    const p = UI.at(cv, e);
+    let best = null, bd = Infinity;
+    blobs.forEach((b) => { const d = (b.x - p.x) ** 2 + (b.y - p.y) ** 2; if (d < bd) { bd = d; best = b; } });
+    drag = { b: best, dx: best.x - p.x, dy: best.y - p.y }; cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const p = UI.at(cv, e); drag.b.x = p.x + drag.dx; drag.b.y = p.y + drag.dy;
+    if (!S.breathe) paint(ctx, W, H);
+  });
+  cv.addEventListener("pointerup", () => (drag = null));
+
+  const look = UI.section(panel, "Weather");
+  UI.choice(look, { options: Object.keys(STYLES), value: S.style, onPick: (v) => { S.style = v; paint(ctx, W, H); } });
+  UI.swatches(look, { palettes: Object.fromEntries(Object.entries(PALETTES).map(([k, v]) => [k, v.slice(1)])), value: S.palette, onPick: (p) => { S.palette = p; paint(ctx, W, H); } });
+  UI.slider(look, { label: "Softness", min: 0, max: 1.5, step: 0.01, value: S.soft, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => { S.soft = v; paint(ctx, W, H); } });
+  UI.slider(look, { label: "Grain", min: 0, max: 1, step: 0.01, value: S.grain, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => { S.grain = v; paint(ctx, W, H); } });
+  UI.toggle(look, { label: "Breathe (slow drift)", value: S.breathe, onToggle: (v) => (S.breathe = v) });
+  UI.buttons(look, [["Shuffle", () => { shuffle(); paint(ctx, W, H); }, "on"]]);
+  const screen = UI.section(panel, "Screen");
+  const dims = UI.el("p", "note");
+  const showDims = () => (dims.textContent = `${SIZES[S.size][0]} × ${SIZES[S.size][1]} px`);
+  UI.choice(screen, { options: Object.keys(SIZES), value: S.size, onPick: (v) => { S.size = v; showDims(); resize(); } });
+  screen.appendChild(dims); showDims();
+  UI.buttons(screen, [["Fit my screen", () => { SIZES.Mine = [Math.round(window.screen.width * (window.devicePixelRatio || 1)), Math.round(window.screen.height * (window.devicePixelRatio || 1))]; S.size = "Mine"; showDims(); resize(); }]]);
+
+  UI.exporter(panel, {
+    formats: [["Save PNG", () => { const [w, h] = SIZES[S.size]; Export.render(w, h, (g, w, h) => paint(g, w, h), `wallpaper-${S.style.toLowerCase()}-${w}x${h}.png`); }]],
+    note: "Saved at the full screen size above. It saves the frame you are looking at.",
+  });
+
+  UI.onResize(resize);
+  shuffle(); resize(); requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

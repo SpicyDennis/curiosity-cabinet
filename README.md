@@ -6,10 +6,14 @@ No build step and no server needed — open `index.html` in a browser.
 ## Layout
 
 ```
-index.html          home page; builds its gallery from the registry
-assets/pages.js     the page registry (the only list you edit)
-assets/site.js      shared top bar + gallery, search and tag filters
+index.html          home page: one tile per wing, then everything
+studio.html, lab.html, arcade.html, stories.html
+                    wing pages: each lists the exhibits in that wing
+assets/pages.js     the registry: wings and pages (the only lists you edit)
+assets/site.js      shared top bar + wing tiles, gallery, search and tag filters
 assets/site.css     shared look
+assets/studio.js    Studio kit: control-panel builder (UI) and file export (Export)
+assets/studio.css   Studio layout: stage on the left, control panel on the right
 assets/version.js   release stamp ("dev" locally; rewritten on deploy)
 .github/workflows/release.yml  deploys to GitHub Pages when a release is published
 pages/_template.html  starting point for a new page
@@ -24,6 +28,8 @@ pages/<slug>.html   one file per exhibit
 ```js
 {
   slug: "<slug>",            // file name without .html
+  wing: "studio",            // studio | lab | arcade | stories
+  exports: ["png", "svg"],   // optional: what visitors can save (shown on the card)
   title: "Page title",
   blurb: "One or two sentences for the card.",
   tags: ["math", "interactive"],
@@ -32,7 +38,21 @@ pages/<slug>.html   one file per exhibit
 },
 ```
 
-The home page card, tag filter, search, "Surprise me" link and "Next" links all pick it up automatically.
+The home page, its wing page, the tag filter, search, "Random" and "Next in …" links all pick it up automatically.
+
+## Wings
+
+The site is split into four wings, listed in `window.WINGS` in `assets/pages.js`:
+
+- **Studio**: make something and save it (PNG, SVG, WAV, text). Built on `assets/studio.js`.
+- **Lab**: simulations to poke at.
+- **Arcade**: games and toys.
+- **Stories**: explainers about scale, time, probability and perception.
+
+To build a Studio page, load `assets/studio.css` and `assets/studio.js`, put a canvas in `.studio-stage`
+and controls in `.studio-panel` with `UI.slider`, `UI.choice`, `UI.swatches` and `UI.toggle`, and finish
+with `UI.exporter`, whose buttons call `Export.render` (PNG at any size), `Export.svg`, `Export.wav` or `Export.text`.
+`pages/spirograph.html` is a compact example.
 
 ## Releasing
 
@@ -49,6 +69,21 @@ gh release create v1.1.0 --generate-notes
 You can also publish one from the repo's **Releases** page, or re-run the deploy from the **Actions** tab.
 
 ## Exhibits
+
+### Studio (make and export)
+
+- **Gear Garden** (`pages/spirograph.html`): layered spirograph rosettes; PNG up to 4096² and SVG for plotters.
+- **Mirror Paint** (`pages/kaleidoscope.html`): draw with 1–24-fold mirror symmetry; PNG or transparent PNG.
+- **Tile Loom** (`pages/truchet.html`): Truchet tiles in five styles; click to turn tiles; PNG and SVG.
+- **Imaginary Islands** (`pages/contours.html`): procedural topographic maps with hill shading; raise and dig; PNG and contour-line SVG.
+- **Grammar Garden** (`pages/lsystem.html`): L-system plants swaying in the wind, four seasons; PNG and SVG.
+- **Sprite Forge** (`pages/sprites.html`): random symmetric pixel critters, ships and runes; single, 2-frame strip or sheet PNG.
+- **Loop Machine** (`pages/loopmaker.html`): 16-step drum and melody sequencer; WAV rendered offline; the link encodes the loop.
+- **Stained Glass** (`pages/stainedglass.html`): Voronoi glass lit by the cursor, from a palette or your photo; PNG and SVG.
+- **Wallpaper Weather** (`pages/wallpaper.html`): mesh gradients, auroras and dunes at phone, desktop, 4K or your screen size.
+- **Type Mirror** (`pages/ascii.html`): ASCII art from a photo, your camera or a spinning planet; PNG, TXT, HTML.
+
+### Earlier exhibits
 
 - **Turing Patterns** (`pages/reaction.html`) — Gray-Scott reaction-diffusion on the GPU; presets for coral, mitosis, mazes and more; paint chemical in with the mouse.
 - **Night Drive** (`pages/nightdrive.html`) — synthwave road with a striped sun and neon mountains; steer with arrows or mouse; a generated synth band plays along.

@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grammar Garden · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #9be564; }
+    #cv { cursor: copy; }
+    .rule { font: 12px var(--mono); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Click to plant. Click higher up for a taller plant.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Grammar <em>Garden</em></h1><p class="sub">Each plant is one short rewriting rule, applied over and over.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  const SPECIES = {
+    Fern: { axiom: "X", rules: { X: "F+[[X]-X]-F[-FX]+X", F: "FF" }, angle: 25, iter: 5, leaf: 0.5 },
+    Bush: { axiom: "F", rules: { F: "FF+[+F-F-F]-[-F+F+F]" }, angle: 22.5, iter: 4, leaf: 1 },
+    Weed: { axiom: "F", rules: { F: "F[+F]F[-F]F" }, angle: 25.7, iter: 4, leaf: 0.8 },
+    Tree: { axiom: "X", rules: { X: "F[+X][-X]FX", F: "FF" }, angle: 24, iter: 6, leaf: 1.4 },
+    Willow: { axiom: "X", rules: { X: "F-[[X]+X]+F[+FX]-X", F: "FF" }, angle: 21, iter: 5, leaf: 0.7 },
+  };
+  const SEASONS = {
+    Spring: { sky: ["#bfe3ff", "#fef6e4"], ground: "#6b8f47", bark: "#4a3b2a", leaves: ["#7bc950", "#a3d977", "#5aa43c"], bloom: "#ff8fb1", glow: false },
+    Autumn: { sky: ["#f7b267", "#fde4cf"], ground: "#7a5230", bark: "#3d2a1d", leaves: ["#e4572e", "#f3a712", "#c33c23", "#ffd166"], bloom: "#fff3b0", glow: false },
+    Night: { sky: ["#04060f", "#16213e"], ground: "#0b0f1d", bark: "#5ee7ff", leaves: ["#5ee7ff", "#b48cff", "#6be3a5"], bloom: "#ff6bd6", glow: true },
+    Ink: { sky: ["#f6f1e7", "#f6f1e7"], ground: "#f6f1e7", bark: "#1b1b1b", leaves: [], bloom: null, glow: false },
+  };
+  const S = { species: "Fern", season: "Spring", wind: 0.5, jitter: 6, aspect: 3 / 2 };
+  let plants = [], W = 0, H = 0, t = 0;
+  const GROUND = 0.84;
+
+  const expanded = {};
+  function grow(name) {
+    if (expanded[name]) return expanded[name];
+    const sp = SPECIES[name];
+    let s = sp.axiom;
+    for (let i = 0; i < sp.iter; i++) s = s.replace(/./g, (c) => sp.rules[c] || c);
+    return (expanded[name] = s);
+  }
+
+  // Walk the string. Heading 0 = up. Returns segments grouped by branch depth, plus tips.
+  function walk(p, bend) {
+    const sp = SPECIES[p.species], str = grow(p.species), r = seeded(p.seed), base = (sp.angle * Math.PI) / 180, jit = (S.jitter * Math.PI) / 180;
+    let x = 0, y = 0, a = p.lean, d = 0, drew = false;
+    const stack = [], segs = [], tips = [];
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i];
+      if (c === "F") {
+        a += bend * (d + 1);
+        const nx = x + Math.sin(a), ny = y - Math.cos(a);
+        (segs[d] || (segs[d] = [])).push(x, y, nx, ny);
+        x = nx; y = ny; drew = true;
+      } else if (c === "+") a += base + (r() - 0.5) * jit;
+      else if (c === "-") a -= base + (r() - 0.5) * jit;
+      else if (c === "[") { stack.push([x, y, a, d]); d++; drew = false; }
+      else if (c === "]") { if (drew) tips.push(x, y, r()); [x, y, a, d] = stack.pop(); drew = false; }
+    }
+    tips.push(x, y, r());
+    return { segs, tips };
+  }
+  function measure(p) { const { segs } = walk(p, 0); let top = 0; segs.forEach((s) => { for (let i = 1; i < s.length; i += 2) top = Math.min(top, s[i]); }); return -top || 1; }
+
+  function plant(x, h, species = S.species) {
+    const p = { species, x, h, seed: (Math.random() * 1e9) | 0, lean: (Math.random() - 0.5) * 0.15, phase: Math.random() * 6 };
+    p.unit = measure(p);
+    plants.push(p);
+    plants.sort((a, b) => b.h - a.h);
+  }
+
+  function paint(g, w, h, time = t, out) {
+    const se = SEASONS[S.season], gy = h * GROUND, u = h / 1000;
+    const sky = g.createLinearGradient(0, 0, 0, gy);
+    sky.addColorStop(0, se.sky[0]); sky.addColorStop(1, se.sky[1]);
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    if (S.season === "Night") { // stars
+      const r = seeded(7); g.fillStyle = "#fff";
+      for (let i = 0; i < 160; i++) { g.globalAlpha = r() * 0.8; g.fillRect(r() * w, r() * gy * 0.9, 1.6 * u, 1.6 * u); }
+      g.globalAlpha = 1;
+    }
+    g.fillStyle = se.ground; g.fillRect(0, gy, w, h - gy);
+    if (S.season === "Ink") { g.strokeStyle = se.bark; g.lineWidth = 2 * u; g.beginPath(); g.moveTo(0, gy); g.lineTo(w, gy); g.stroke(); }
+    if (se.glow) g.globalCompositeOperation = "lighter";
+    g.lineCap = "round";
+    for (const p of plants) {
+      const bend = Math.sin(time * 1.4 + p.phase) * 0.0025 * S.wind + 0.0012 * S.wind;
+      const { segs, tips } = walk(p, bend), sc = (p.h * h) / p.unit, ox = p.x * w;
+      const thick = Math.max(0.6, sc * 0.35);
+      segs.forEach((s, d) => {
+        const path = new Path2D();
+        for (let i = 0; i < s.length; i += 4) { path.moveTo(ox + s[i] * sc, gy + s[i + 1] * sc); path.lineTo(ox + s[i + 2] * sc, gy + s[i + 3] * sc); }
+        g.strokeStyle = se.bark; g.globalAlpha = se.glow ? 0.55 : 1;
+        g.lineWidth = Math.max(0.5 * u, thick * Math.pow(0.68, d));
+        g.stroke(path);
+        if (out) out.push({ d: path, w: g.lineWidth, c: se.bark, segs: s, ox, sc, gy });
+      });
+      g.globalAlpha = 1;
+      if (!se.leaves.length) continue;
+      const lr = Math.max(1.2 * u, sc * 0.9 * SPECIES[p.species].leaf);
+      for (let i = 0; i < tips.length; i += 3) {
+        const k = tips[i + 2], bloom = se.bloom && k < 0.07;
+        g.fillStyle = bloom ? se.bloom : se.leaves[Math.floor(k * 997) % se.leaves.length];
+        g.globalAlpha = se.glow ? 0.6 : 0.9;
+        g.beginPath(); g.arc(ox + tips[i] * sc, gy + tips[i + 1] * sc, bloom ? lr * 1.6 : lr, 0, 7); g.fill();
+        if (out) out.push({ circle: [ox + tips[i] * sc, gy + tips[i + 1] * sc, bloom ? lr * 1.6 : lr], c: g.fillStyle });
+      }
+      g.globalAlpha = 1;
+    }
+    g.globalCompositeOperation = "source-over";
+  }
+
+  function svg() {
+    const w = 1500, h = Math.round(w / S.aspect), se = SEASONS[S.season], items = [];
+    const c = document.createElement("canvas").getContext("2d");
+    paint(c, w, h, t, items);
+    const body = items.map((it) => {
+      if (it.circle) return `<circle cx="${it.circle[0].toFixed(1)}" cy="${it.circle[1].toFixed(1)}" r="${it.circle[2].toFixed(1)}" fill="${it.c}" opacity="0.9"/>`;
+      let d = "";
+      for (let i = 0; i < it.segs.length; i += 4) d += `M${(it.ox + it.segs[i] * it.sc).toFixed(1)} ${(it.gy + it.segs[i + 1] * it.sc).toFixed(1)}L${(it.ox + it.segs[i + 2] * it.sc).toFixed(1)} ${(it.gy + it.segs[i + 3] * it.sc).toFixed(1)}`;
+      return `<path d="${d}" stroke="${it.c}" stroke-width="${it.w.toFixed(2)}" stroke-linecap="round" fill="none"/>`;
+    }).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${se.sky[0]}"/><stop offset="1" stop-color="${se.sky[1]}"/></linearGradient></defs><rect width="100%" height="${h * GROUND}" fill="url(#sky)"/><rect y="${h * GROUND}" width="100%" height="${h * (1 - GROUND)}" fill="${se.ground}"/>${body}</svg>`;
+  }
+
+  function resize() { ({ w: W, h: H } = UI.fit(cv, S.aspect)); paint(ctx, W, H); }
+  function loop(now) {
+    t = now / 1000;
+    if (S.wind > 0) paint(ctx, W, H);
+    requestAnimationFrame(loop);
+  }
+  cv.addEventListener("pointerdown", (e) => {
+    const p = UI.at(cv, e);
+    if (p.y > GROUND) return;
+    plant(p.x, Math.max(0.08, GROUND - p.y));
+    paint(ctx, W, H);
+  });
+
+  function sow() {
+    plants = [];
+    const names = Object.keys(SPECIES);
+    for (let i = 0; i < 6; i++) plant(0.08 + (i / 5) * 0.84 + (Math.random() - 0.5) * 0.06, 0.25 + Math.random() * 0.45, names[Math.floor(Math.random() * names.length)]);
+    paint(ctx, W, H);
+  }
+
+  const sp = UI.section(panel, "Seed packet");
+  const rule = UI.el("div", "rule");
+  const showRule = () => { const s = SPECIES[S.species]; rule.textContent = `start  ${s.axiom}\n` + Object.entries(s.rules).map(([k, v]) => `${k} →  ${v}`).join("\n") + `\nturn  ${s.angle}°   ×${s.iter}`; };
+  UI.choice(sp, { options: Object.keys(SPECIES), value: S.species, onPick: (v) => { S.species = v; showRule(); } });
+  sp.appendChild(rule); showRule();
+  UI.slider(sp, { label: "Wildness", min: 0, max: 30, value: S.jitter, fmt: (v) => v + "°", onChange: (v) => { S.jitter = v; plants.forEach((p) => (p.unit = measure(p))); paint(ctx, W, H); } });
+  UI.buttons(sp, [["Sow a garden", sow, "on"], ["Undo plant", () => { plants.pop(); paint(ctx, W, H); }], ["Clear", () => { plants = []; paint(ctx, W, H); }]]);
+  const weather = UI.section(panel, "Weather");
+  UI.choice(weather, { options: Object.keys(SEASONS), value: S.season, onPick: (v) => { S.season = v; paint(ctx, W, H); } });
+  UI.slider(weather, { label: "Wind", min: 0, max: 2, step: 0.05, value: S.wind, fmt: (v) => (v ? v.toFixed(2) : "still"), onInput: (v) => { S.wind = v; paint(ctx, W, H); } });
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2400 px", n: 2400 }, { label: "4800 px", n: 4800 }],
+    formats: [
+      ["PNG", (z) => Export.render(z.n, Math.round(z.n / S.aspect), (g, w, h) => paint(g, w, h), `grammar-garden-${Export.stamp()}.png`)],
+      ["SVG", () => Export.svg(svg(), `grammar-garden-${Export.stamp()}.svg`)],
+    ],
+    note: "Saves the garden as it is this instant, mid-sway.",
+  });
+
+  UI.onResize(resize);
+  resize(); sow(); requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

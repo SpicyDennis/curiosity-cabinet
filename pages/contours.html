@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Imaginary Islands · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="stylesheet" href="../assets/studio.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="../assets/studio.js"></script>
+  <style>
+    body { --accent: #8fd694; }
+    #cv { cursor: cell; }
+  </style>
+</head>
+<body class="studio">
+  <div class="studio-wrap">
+    <section class="studio-stage">
+      <canvas id="cv"></canvas>
+      <div class="hint">Click to raise a hill. Right-click (or Shift-click) to dig a lake.</div>
+    </section>
+    <aside class="studio-panel" id="panel">
+      <div><h1>Imaginary <em>Islands</em></h1><p class="sub">Survey maps of places that do not exist, drawn one contour at a time.</p></div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), panel = document.getElementById("panel");
+  // Colour ramps: sea colours (deep → shallow) then land colours (low → high), plus ink and paper.
+  const MAPS = {
+    Atlas: { sea: ["#1d3b63", "#3f74a8", "#8cc0de"], land: ["#d9e8b0", "#9cc472", "#5b8c4a", "#a58a5c", "#ffffff"], ink: "rgba(40,30,20,.55)", paper: "#efe7d4" },
+    Night: { sea: ["#04060f", "#0b1633", "#16305e"], land: ["#123", "#1b3a4b", "#2d6a6a", "#59c3c3", "#e0fbfc"], ink: "rgba(140,240,255,.55)", paper: "#05070d" },
+    Ember: { sea: ["#12020a", "#2b0716", "#4a0d22"], land: ["#5c1a1b", "#9e2a2b", "#e05a2b", "#f5a524", "#fff2b3"], ink: "rgba(255,230,180,.45)", paper: "#12020a" },
+    Plotter: { sea: ["#f6f3ea", "#f6f3ea", "#f6f3ea"], land: ["#f6f3ea", "#f6f3ea", "#f6f3ea", "#f6f3ea", "#f6f3ea"], ink: "rgba(20,20,30,.9)", paper: "#f6f3ea" },
+  };
+  const S = { map: "Atlas", levels: 14, sea: 0.42, rough: 0.55, seed: 1, aspect: 4 / 3, shade: true };
+  let GW = 0, GH = 0, field = null, bumps = [], W = 0, H = 0;
+
+  // Value noise with octaves, seeded.
+  let perm;
+  function reseed(seed) { const r = seeded(seed); perm = new Float32Array(512 * 512).map(() => r()); }
+  function vnoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const at = (i, j) => perm[((j & 511) << 9) | (i & 511)];
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v) + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+  }
+  function height(nx, ny) {
+    let h = 0, amp = 1, f = 3, sum = 0;
+    const py = ny / S.aspect;
+    for (let o = 0; o < 6; o++) { h += vnoise(nx * f + o * 17.3, py * f + o * 9.1) * amp; sum += amp; amp *= S.rough; f *= 2; }
+    h /= sum;
+    const dx = (nx - 0.5) * 2, dy = (ny - 0.5) * 2 / S.aspect, d = Math.sqrt(dx * dx + dy * dy);
+    h = h * 1.1 - d * d * 0.35 + 0.08;
+    for (const b of bumps) {
+      const ex = nx - b.x, ey = (ny - b.y) / S.aspect, r2 = ex * ex + ey * ey;
+      h += b.a * Math.exp(-r2 / (2 * b.r * b.r));
+    }
+    return h;
+  }
+  function build() {
+    GW = 260; GH = Math.round(GW / S.aspect);
+    field = new Float32Array((GW + 1) * (GH + 1));
+    let lo = Infinity, hi = -Infinity;
+    for (let j = 0; j <= GH; j++) for (let i = 0; i <= GW; i++) {
+      const h = height(i / GW, j / GH); field[j * (GW + 1) + i] = h; lo = Math.min(lo, h); hi = Math.max(hi, h);
+    }
+    for (let k = 0; k < field.length; k++) field[k] = (field[k] - lo) / (hi - lo);
+  }
+  const F = (i, j) => field[j * (GW + 1) + i];
+  function sample(x, y) {
+    const i = Math.min(GW - 1, Math.floor(x)), j = Math.min(GH - 1, Math.floor(y)), fx = x - i, fy = y - j;
+    return (F(i, j) * (1 - fx) + F(i + 1, j) * fx) * (1 - fy) + (F(i, j + 1) * (1 - fx) + F(i + 1, j + 1) * fx) * fy;
+  }
+
+  const hex = (c) => { const n = parseInt(c.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  function ramp(stops, t) {
+    t = Math.max(0, Math.min(0.9999, t)) * (stops.length - 1);
+    const i = Math.floor(t), f = t - i, a = hex(stops[i]), b = hex(stops[i + 1] || stops[i]);
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  }
+  // Colour of a terrace: snap height to its contour band so the map reads as steps.
+  function bandColour(h) {
+    const M = MAPS[S.map], band = Math.floor(h * S.levels) / S.levels;
+    return band < S.sea ? ramp(M.sea, band / S.sea) : ramp(M.land, (band - S.sea) / (1 - S.sea));
+  }
+
+  // Marching squares: one path string per contour level, in a w×h box.
+  function contours(w, h) {
+    const sx = w / GW, sy = h / GH, out = [];
+    for (let L = 1; L < S.levels; L++) {
+      const v = L / S.levels; let d = "";
+      for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+        const a = F(i, j), b = F(i + 1, j), c = F(i + 1, j + 1), e = F(i, j + 1);
+        const idx = (a > v) | ((b > v) << 1) | ((c > v) << 2) | ((e > v) << 3);
+        if (idx === 0 || idx === 15) continue;
+        const t = (p, q) => (v - p) / (q - p);
+        const top = [(i + t(a, b)) * sx, j * sy], right = [(i + 1) * sx, (j + t(b, c)) * sy];
+        const bot = [(i + t(e, c)) * sx, (j + 1) * sy], left = [i * sx, (j + t(a, e)) * sy];
+        const seg = (p, q) => { d += `M${p[0].toFixed(1)} ${p[1].toFixed(1)}L${q[0].toFixed(1)} ${q[1].toFixed(1)}`; };
+        switch (idx) {
+          case 1: case 14: seg(left, top); break;
+          case 2: case 13: seg(top, right); break;
+          case 3: case 12: seg(left, right); break;
+          case 4: case 11: seg(right, bot); break;
+          case 6: case 9: seg(top, bot); break;
+          case 7: case 8: seg(left, bot); break;
+          case 5: seg(left, top); seg(right, bot); break;
+          case 10: seg(top, right); seg(left, bot); break;
+        }
+      }
+      out.push({ d, coast: Math.abs(v - Math.ceil(S.sea * S.levels) / S.levels) < 1e-6, major: L % 5 === 0 });
+    }
+    return out;
+  }
+
+  function paint(g, w, h) {
+    const M = MAPS[S.map];
+    // Fill, at reduced resolution for speed, then scale up smoothly.
+    const fw = Math.min(w, 1600), fh = Math.round(fw * h / w);
+    const img = new ImageData(fw, fh), px = img.data;
+    for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) {
+      const gx = (x / fw) * GW, gy = (y / fh) * GH, hv = sample(gx, gy);
+      let [r, gg, b] = bandColour(hv);
+      if (S.shade && hv > S.sea) {
+        const dx = sample(Math.min(GW, gx + 1), gy) - sample(Math.max(0, gx - 1), gy);
+        const dy = sample(gx, Math.min(GH, gy + 1)) - sample(gx, Math.max(0, gy - 1));
+        const sh = Math.max(-0.35, Math.min(0.35, (-dx - dy) * 9));
+        r *= 1 + sh; gg *= 1 + sh; b *= 1 + sh;
+      }
+      const k = (y * fw + x) * 4; px[k] = r; px[k + 1] = gg; px[k + 2] = b; px[k + 3] = 255;
+    }
+    const tmp = document.createElement("canvas"); tmp.width = fw; tmp.height = fh; tmp.getContext("2d").putImageData(img, 0, 0);
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.drawImage(tmp, 0, 0, w, h);
+    const u = w / 1000;
+    g.lineCap = "round"; g.strokeStyle = M.ink;
+    for (const c of contours(w, h)) {
+      g.lineWidth = (c.coast ? 2.2 : c.major ? 1.3 : 0.7) * u;
+      g.stroke(new Path2D(c.d));
+    }
+    frame(g, w, h, M);
+  }
+  function frame(g, w, h, M) {
+    const u = w / 1000;
+    g.strokeStyle = M.ink; g.lineWidth = 2 * u; g.strokeRect(14 * u, 14 * u, w - 28 * u, h - 28 * u);
+    // Compass rose.
+    g.save(); g.translate(w - 60 * u, h - 70 * u); g.fillStyle = M.ink;
+    g.beginPath(); g.moveTo(0, -30 * u); g.lineTo(7 * u, 0); g.lineTo(0, 30 * u); g.lineTo(-7 * u, 0); g.closePath(); g.fill();
+    g.font = `600 ${14 * u}px Georgia, serif`; g.textAlign = "center"; g.fillText("N", 0, -36 * u); g.restore();
+  }
+  function svg() {
+    const M = MAPS[S.map], w = 1200, h = Math.round(w / S.aspect);
+    const ink = M.ink.match(/[\d.]+/g), col = `rgb(${ink[0]},${ink[1]},${ink[2]})`, op = ink[3];
+    const lines = contours(w, h).map((c) => `<path d="${c.d}" stroke-width="${c.coast ? 2.2 : c.major ? 1.3 : 0.7}"/>`).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${M.paper}"/><g fill="none" stroke="${col}" stroke-opacity="${op}" stroke-linecap="round">${lines}</g></svg>`;
+  }
+
+  function redraw() { build(); paint(ctx, W, H); }
+  function resize() { ({ w: W, h: H } = UI.fit(cv, S.aspect)); paint(ctx, W, H); }
+
+  function poke(e, sign) {
+    const p = UI.at(cv, e);
+    bumps.push({ x: p.x, y: p.y, r: 0.06 + Math.random() * 0.03, a: 0.35 * sign });
+    redraw();
+  }
+  cv.addEventListener("pointerdown", (e) => { if (e.button === 2) return; poke(e, e.shiftKey ? -1 : 1); });
+  cv.addEventListener("contextmenu", (e) => { e.preventDefault(); poke(e, -1); });
+
+  function newWorld() { S.seed = (Math.random() * 1e9) | 0; reseed(S.seed); bumps = []; redraw(); }
+
+  const terrain = UI.section(panel, "Terrain");
+  UI.slider(terrain, { label: "Sea level", min: 0.1, max: 0.8, step: 0.01, value: S.sea, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => { S.sea = v; paint(ctx, W, H); } });
+  UI.slider(terrain, { label: "Contours", min: 4, max: 40, value: S.levels, onInput: (v) => { S.levels = v; paint(ctx, W, H); } });
+  UI.slider(terrain, { label: "Ruggedness", min: 0.3, max: 0.75, step: 0.01, value: S.rough, fmt: (v) => v.toFixed(2), onChange: (v) => { S.rough = v; redraw(); } });
+  UI.buttons(terrain, [["New island", newWorld, "on"], ["Flatten my edits", () => { bumps = []; redraw(); }]]);
+  const look = UI.section(panel, "Map style");
+  UI.swatches(look, { palettes: Object.fromEntries(Object.entries(MAPS).map(([k, m]) => [k, [m.sea[1], m.land[1], m.land[3]]])), value: S.map, onPick: (v) => { S.map = v; paint(ctx, W, H); } });
+  UI.toggle(look, { label: "Hill shading", value: S.shade, onToggle: (v) => { S.shade = v; paint(ctx, W, H); } });
+  UI.choice(look, { label: "Sheet", options: [{ value: 4 / 3, label: "4:3" }, { value: 1, label: "Square" }, { value: 16 / 9, label: "Wide" }, { value: 3 / 4, label: "Tall" }], value: 4 / 3, onPick: (v) => { S.aspect = +v; build(); resize(); } });
+
+  UI.exporter(panel, {
+    sizes: [{ label: "2400 px", n: 2400 }, { label: "4000 px", n: 4000 }],
+    formats: [
+      ["PNG", (z) => Export.render(z.n, Math.round(z.n / S.aspect), paint, `island-${S.seed}.png`)],
+      ["SVG lines", () => Export.svg(svg(), `island-${S.seed}-contours.svg`)],
+    ],
+    note: "The SVG is just the contour lines: good for a plotter, a laser cutter, or a stack of cut-paper layers.",
+  });
+
+  UI.onResize(resize);
+  reseed(S.seed = (Math.random() * 1e9) | 0); build(); resize();
+})();
+</script>
+</body>
+</html>
