@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Three Doors · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ffd166; --stick: #7cc4ff; --swap: #ff8fab;
+      background: radial-gradient(ellipse at 50% -10%, #3a2a12 0%, #0b0d12 55%) fixed; }
+    main { max-width: 1040px; margin: 0 auto; padding: 40px 24px 64px; }
+    h1 { font-size: clamp(34px, 5vw, 56px); margin: 0; letter-spacing: -0.02em; text-align: center; }
+    .lede { color: var(--muted); text-align: center; margin: 6px auto 0; max-width: 560px; }
+    .mode { display: flex; justify-content: center; gap: 6px; margin: 22px 0 0; }
+    .mode button, .actions button {
+      background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 14px; cursor: pointer;
+    }
+    .mode button.on { border-color: var(--accent); color: var(--accent); }
+    .actions button.stick { border-color: var(--stick); color: var(--stick); }
+    .actions button.swap { border-color: var(--swap); color: var(--swap); }
+    .actions button:hover { background: var(--panel-2); }
+    .say { text-align: center; font-size: 20px; min-height: 32px; margin: 26px 0 8px; }
+    .doors { display: flex; justify-content: center; gap: clamp(12px, 3vw, 36px); perspective: 1200px; margin: 14px 0; flex-wrap: wrap; }
+    .door { position: relative; width: clamp(90px, 18vw, 170px); aspect-ratio: 0.58; cursor: pointer; }
+    .door .behind { position: absolute; inset: 0; border-radius: 8px 8px 0 0; background: linear-gradient(#1c1408, #0d0a05); display: grid; place-items: center; font-size: clamp(40px, 8vw, 80px); box-shadow: inset 0 0 30px #000; }
+    .door .panel {
+      position: absolute; inset: 0; border-radius: 8px 8px 0 0; transform-origin: left center; transition: transform .9s cubic-bezier(.3, .7, .3, 1);
+      background: linear-gradient(90deg, #7a3e1c, #a65a2a 45%, #8a4720); border: 3px solid #d7a24a; box-shadow: 0 10px 30px rgba(0,0,0,.6);
+      display: grid; place-items: center; font-size: clamp(30px, 6vw, 56px); font-weight: 800; color: #ffd98a; text-shadow: 0 2px 0 #4a2208;
+    }
+    .door .panel::after { content: ""; position: absolute; right: 12%; top: 52%; width: 10px; height: 10px; border-radius: 50%; background: #ffd98a; box-shadow: 0 0 6px #ffd98a; }
+    .door.open .panel { transform: rotateY(-105deg); }
+    .door.picked .panel { border-color: #fff; box-shadow: 0 0 0 4px var(--accent), 0 0 40px rgba(255, 209, 102, .5); }
+    .door.offer .panel { box-shadow: 0 0 0 4px var(--swap), 0 0 40px rgba(255, 143, 171, .5); }
+    .doors.many { gap: 6px; max-width: 900px; margin-left: auto; margin-right: auto; }
+    .doors.many .door { width: 52px; }
+    .doors.many .door .panel { font-size: 13px; border-width: 2px; }
+    .doors.many .door .behind { font-size: 26px; }
+    .doors.many .door .panel::after { width: 4px; height: 4px; }
+    .actions { display: flex; justify-content: center; gap: 10px; min-height: 42px; flex-wrap: wrap; }
+    .board { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 40px; }
+    .card2 { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+    .card2 h3 { margin: 0 0 12px; font-size: 15px; color: var(--muted); font-weight: 500; }
+    .row { display: grid; grid-template-columns: 70px 1fr 110px; gap: 10px; align-items: center; margin: 8px 0; font-size: 14px; }
+    .bar { height: 14px; border-radius: 7px; background: var(--panel-2); overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 0; transition: width .4s; }
+    .row .num { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--muted); }
+    canvas#chart { width: 100%; height: 180px; display: block; }
+    .why { color: var(--muted); font-size: 15px; margin-top: 28px; max-width: 720px; margin-left: auto; margin-right: auto; text-align: center; }
+    @media (max-width: 720px) { .board { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Three Doors</h1>
+    <p class="lede">A car behind one door, goats behind the others. You pick, the host opens a goat door, then offers a swap. Should you take it?</p>
+    <div class="mode"><button class="on" data-n="3">3 doors</button><button data-n="100">100 doors</button></div>
+    <div class="say" id="say"></div>
+    <div class="doors" id="doors"></div>
+    <div class="actions" id="actions"></div>
+
+    <div class="board">
+      <div class="card2">
+        <h3>Your games</h3>
+        <div class="row"><span style="color:var(--stick)">Stayed</span><div class="bar"><i id="b-stick" style="background:var(--stick)"></i></div><span class="num" id="n-stick">0 of 0</span></div>
+        <div class="row"><span style="color:var(--swap)">Switched</span><div class="bar"><i id="b-swap" style="background:var(--swap)"></i></div><span class="num" id="n-swap">0 of 0</span></div>
+        <div class="actions" style="justify-content:flex-start;margin-top:14px"><button id="sim">Let the computer play 2,000 games</button></div>
+      </div>
+      <div class="card2">
+        <h3>Win rate as games pile up</h3>
+        <canvas id="chart"></canvas>
+      </div>
+    </div>
+    <p class="why" id="why"></p>
+  </main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let N = 3, car = 0, pick = -1, offer = -1, phase = "pick";
+  const stats = { stick: [0, 0], swap: [0, 0] }, history = { stick: [], swap: [] };
+
+  function build() {
+    car = (Math.random() * N) | 0; pick = -1; offer = -1; phase = "pick";
+    $("doors").className = "doors" + (N > 3 ? " many" : "");
+    $("doors").innerHTML = Array.from({ length: N }, (_, i) =>
+      `<div class="door" data-i="${i}"><div class="behind">${i === car ? "🚗" : "🐐"}</div><div class="panel">${i + 1}</div></div>`).join("");
+    say(N > 3 ? "Pick one of the hundred doors." : "Pick a door.");
+    $("actions").innerHTML = "";
+    $("why").textContent = N > 3
+      ? "With 100 doors your first pick is right 1% of the time. The host then opens 98 goat doors, carefully skipping one. That door holds the car 99% of the time."
+      : "Your first pick is right 1 time in 3. The host always opens a goat, which tells you nothing about your door but a lot about the other one: it gets the remaining 2 in 3.";
+  }
+  const say = (t) => ($("say").innerHTML = t);
+  const door = (i) => $("doors").children[i];
+
+  $("doors").addEventListener("click", (e) => {
+    const d = e.target.closest(".door"); if (!d || phase !== "pick") return;
+    pick = +d.dataset.i; d.classList.add("picked"); phase = "wait";
+    // The host knows where the car is and leaves exactly one other door shut.
+    offer = pick === car ? (pick + 1 + ((Math.random() * (N - 1)) | 0)) % N : car;
+    say("The host opens " + (N > 3 ? "98 doors" : "a door") + "…");
+    let k = 0;
+    for (let i = 0; i < N; i++) if (i !== pick && i !== offer) setTimeout(() => door(i).classList.add("open"), 500 + (N > 3 ? k++ * 18 : 0));
+    setTimeout(() => {
+      door(offer).classList.add("offer"); phase = "choose";
+      say(`Goats${N > 3 ? " everywhere" : ""}. Keep door <b>${pick + 1}</b>, or switch to door <b>${offer + 1}</b>?`);
+      $("actions").innerHTML = `<button class="stick" id="st">Stay with ${pick + 1}</button><button class="swap" id="sw">Switch to ${offer + 1}</button>`;
+      $("st").onclick = () => finish(false); $("sw").onclick = () => finish(true);
+    }, 600 + (N > 3 ? 98 * 18 : 300));
+  });
+
+  function finish(swapped) {
+    phase = "done";
+    const final = swapped ? offer : pick, won = final === car;
+    door(pick).classList.remove("picked"); door(offer).classList.remove("offer");
+    door(final).classList.add("picked");
+    door(pick).classList.add("open"); door(offer).classList.add("open");
+    record(swapped ? "swap" : "stick", won);
+    say(won ? `🎉 The car! You ${swapped ? "switched" : "stayed"} and won.` : `A goat. The car was behind door ${car + 1}.`);
+    $("actions").innerHTML = `<button id="again">Play again</button>`; $("again").onclick = build;
+  }
+
+  function record(k, won) {
+    stats[k][0]++; if (won) stats[k][1]++;
+    history[k].push(stats[k][1] / stats[k][0]);
+    show();
+  }
+  function show() {
+    for (const k of ["stick", "swap"]) {
+      const [n, w] = stats[k];
+      $("b-" + k).style.width = n ? (w / n) * 100 + "%" : 0;
+      $("n-" + k).textContent = `${w} of ${n}${n ? ` · ${Math.round((w / n) * 100)}%` : ""}`;
+    }
+    chart();
+  }
+  function chart() {
+    const cv = $("chart"), dpr = Math.min(2, devicePixelRatio || 1), w = (cv.width = cv.clientWidth * dpr), h = (cv.height = cv.clientHeight * dpr), c = cv.getContext("2d");
+    c.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.body);
+    c.font = `${11 * dpr}px Segoe UI`; c.fillStyle = "#8a93a8";
+    const ref = N > 3 ? [0.01, 0.99] : [1 / 3, 2 / 3];
+    ref.forEach((v) => { const y = h - v * h; c.strokeStyle = "#262c3d"; c.setLineDash([4 * dpr, 4 * dpr]); c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.fillText(N > 3 ? `${Math.round(v * 100)}%` : v < 0.5 ? "1/3" : "2/3", 4 * dpr, y - 4 * dpr); });
+    c.setLineDash([]);
+    const len = Math.max(history.stick.length, history.swap.length, 2);
+    [["stick", css.getPropertyValue("--stick")], ["swap", css.getPropertyValue("--swap")]].forEach(([k, col]) => {
+      const hs = history[k]; if (!hs.length) return;
+      c.strokeStyle = col.trim(); c.lineWidth = 2 * dpr; c.beginPath();
+      hs.forEach((v, i) => { const x = (i / (len - 1)) * w, y = h - v * h * 0.98 - h * 0.01; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+      c.stroke();
+    });
+  }
+
+  $("sim").onclick = () => {
+    $("sim").disabled = true; let left = 2000;
+    const tick = () => {
+      for (let j = 0; j < 20 && left > 0; j++, left--) {
+        const c = (Math.random() * N) | 0, p = (Math.random() * N) | 0, swap = left % 2 === 0;
+        record(swap ? "swap" : "stick", swap ? p !== c : p === c);
+      }
+      if (left > 0) requestAnimationFrame(tick); else $("sim").disabled = false;
+    };
+    tick();
+  };
+  document.querySelector(".mode").addEventListener("click", (e) => {
+    const n = +e.target.dataset.n; if (!n || n === N) return; N = n;
+    document.querySelectorAll(".mode button").forEach((b) => b.classList.toggle("on", b === e.target));
+    stats.stick = [0, 0]; stats.swap = [0, 0]; history.stick = []; history.swap = []; show(); build();
+  });
+  window.addEventListener("resize", chart);
+  build(); show();
+})();
+</script>
+</body>
+</html>

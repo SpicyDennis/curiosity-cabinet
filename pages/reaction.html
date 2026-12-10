@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Turing Patterns · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #3fd3b0; background: #000; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
+    canvas#rd { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+    .title { position: absolute; left: 26px; bottom: 24px; pointer-events: none; text-shadow: 0 2px 12px #000; }
+    .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
+    .title .sub { font-family: var(--mono); font-size: 12px; color: #cfd6e4; margin-top: 6px; }
+    .tools { position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    .tools .group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .tools button {
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .tools .sw { width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+    .hint { position: absolute; right: 22px; bottom: 24px; color: #aab2c4; font-size: 12px; pointer-events: none; text-align: right; text-shadow: 0 1px 8px #000; }
+    .nogl { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); padding: 24px; text-align: center; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="rd"></canvas>
+    <div class="title">
+      <h1>Turing Patterns</h1>
+      <div class="sub">two chemicals · one feeds, one eats · <span id="fk"></span></div>
+    </div>
+    <div class="tools">
+      <div class="group" id="presets"></div>
+      <div class="group"><button id="seed">Reseed</button><button id="clear">Clear</button><button id="pause">Pause</button></div>
+      <div class="group" id="palettes"></div>
+    </div>
+    <div class="hint">Drag to pour in chemical B.<br>Right-drag to wipe it away.</div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("rd");
+  const gl = cv.getContext("webgl2", { antialias: false, preserveDrawingBuffer: false });
+  if (!gl || !gl.getExtension("EXT_color_buffer_float")) {
+    cv.remove();
+    document.querySelector(".stage").insertAdjacentHTML("beforeend", `<div class="nogl">This exhibit needs WebGL2 with float textures, which this browser doesn't offer.</div>`);
+    return;
+  }
+
+  // Gray-Scott parameters (feed f, kill k). Tiny changes give completely different worlds.
+  const PRESETS = {
+    Coral: [0.0545, 0.062], Mitosis: [0.0367, 0.0649], Spots: [0.03, 0.062],
+    Maze: [0.029, 0.057], Waves: [0.014, 0.045], Fingerprint: [0.037, 0.06], Bubbles: [0.098, 0.0555],
+  };
+  const PALETTES = {
+    Lagoon: [[0.01, 0.02, 0.05], [0.0, 0.25, 0.35], [0.15, 0.8, 0.7], [0.9, 1.0, 0.85]],
+    Ember: [[0.02, 0.0, 0.01], [0.45, 0.04, 0.1], [0.95, 0.4, 0.15], [1.0, 0.92, 0.6]],
+    Orchid: [[0.02, 0.0, 0.04], [0.3, 0.05, 0.45], [0.9, 0.35, 0.75], [1.0, 0.9, 1.0]],
+    Gold: [[0.0, 0.0, 0.0], [0.25, 0.18, 0.05], [0.85, 0.65, 0.2], [1.0, 0.97, 0.85]],
+  };
+  const SWATCH = { Lagoon: "#3fd3b0", Ember: "#ff7a45", Orchid: "#e070d0", Gold: "#e8b84a" };
+  let [F, K] = PRESETS.Coral, pal = "Lagoon", paused = false;
+
+  const VS = `#version 300 es
+    in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
+  const SIM = `#version 300 es
+    precision highp float;
+    uniform sampler2D s; uniform vec2 px; uniform vec2 res; uniform float F, K; uniform vec4 brush;
+    in vec2 uv; out vec4 o;
+    vec2 at(vec2 d){ return texture(s, uv + d*px).xy; }
+    void main(){
+      vec2 c = at(vec2(0));
+      vec2 l = -c + .2*(at(vec2(1,0))+at(vec2(-1,0))+at(vec2(0,1))+at(vec2(0,-1)))
+                  + .05*(at(vec2(1,1))+at(vec2(-1,-1))+at(vec2(1,-1))+at(vec2(-1,1)));
+      float a = c.x, b = c.y, r = a*b*b;
+      a += 1.0*l.x - r + F*(1.-a);
+      b += 0.5*l.y + r - (K+F)*b;
+      if (brush.z > 0. && distance(uv*res, brush.xy) < brush.z) { if (brush.w > 0.) b = .9; else { b = 0.; a = 1.; } }
+      o = vec4(clamp(a,0.,1.), clamp(b,0.,1.), 0., 1.);
+    }`;
+  const SHOW = `#version 300 es
+    precision highp float;
+    uniform sampler2D s; uniform vec2 px; uniform vec3 c0, c1, c2, c3;
+    in vec2 uv; out vec4 o;
+    float B(vec2 d){ return texture(s, uv + d*px).y; }
+    void main(){
+      float b = B(vec2(0));
+      vec3 n = normalize(vec3((B(vec2(-1,0))-B(vec2(1,0)))*5., (B(vec2(0,-1))-B(vec2(0,1)))*5., 1.));
+      float light = clamp(dot(n, normalize(vec3(-.45,.55,.7))), 0., 1.);
+      float t = smoothstep(0., .42, b);
+      vec3 col = mix(c0, c1, smoothstep(0., .34, t));
+      col = mix(col, c2, smoothstep(.3, .7, t));
+      col = mix(col, c3, smoothstep(.72, 1., t));
+      col *= .45 + .75*light;
+      col += pow(light, 28.) * .45 * t;
+      vec2 q = uv - .5; col *= 1. - dot(q,q)*.9;
+      o = vec4(col, 1.);
+    }`;
+
+  function prog(fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    gl.bindAttribLocation(p, 0, "p"); gl.linkProgram(p);
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; u[nm] = gl.getUniformLocation(p, nm); }
+    return { p, u };
+  }
+  const sim = prog(SIM), show = prog(SHOW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  let SW = 0, SH = 0, tex = [], fbo = [], cur = 0;
+  function makeTex(data) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SW, SH, 0, gl.RGBA, gl.FLOAT, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    return t;
+  }
+  function seedData(blank) {
+    const d = new Float32Array(SW * SH * 4);
+    for (let i = 0; i < SW * SH; i++) { d[i * 4] = 1; d[i * 4 + 3] = 1; }
+    if (!blank) {
+      const n = 14 + Math.random() * 16;
+      for (let s = 0; s < n; s++) {
+        const cx = Math.random() * SW, cy = Math.random() * SH, r = 3 + Math.random() * 7;
+        for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+          if (x * x + y * y > r * r) continue;
+          const px = (((cx + x) | 0) + SW) % SW, py = (((cy + y) | 0) + SH) % SH;
+          d[(py * SW + px) * 4 + 1] = 1;
+        }
+      }
+    }
+    return d;
+  }
+  function resize(blank) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(cv.clientWidth * dpr); cv.height = Math.round(cv.clientHeight * dpr);
+    SW = Math.max(64, Math.round(cv.clientWidth / 2)); SH = Math.max(64, Math.round(cv.clientHeight / 2));
+    tex.forEach((t) => gl.deleteTexture(t)); fbo.forEach((f) => gl.deleteFramebuffer(f));
+    const d = seedData(blank);
+    tex = [makeTex(d), makeTex(d)];
+    fbo = tex.map((t) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; });
+    cur = 0;
+  }
+
+  // Brush in simulation pixels; uv.y runs bottom-up so flip y.
+  const brush = [0, 0, 0, 1];
+  function toSim(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * SW, (1 - (e.clientY - r.top) / r.height) * SH]; }
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); const [x, y] = toSim(e); brush[0] = x; brush[1] = y; brush[2] = e.button === 2 ? 18 : 7; brush[3] = e.button === 2 ? 0 : 1; });
+  cv.addEventListener("pointermove", (e) => { if (brush[2]) { const [x, y] = toSim(e); brush[0] = x; brush[1] = y; } });
+  cv.addEventListener("pointerup", () => (brush[2] = 0));
+
+  function step(n) {
+    gl.useProgram(sim.p); gl.viewport(0, 0, SW, SH);
+    gl.uniform2f(sim.u.px, 1 / SW, 1 / SH); gl.uniform2f(sim.u.res, SW, SH);
+    gl.uniform1f(sim.u.F, F); gl.uniform1f(sim.u.K, K); gl.uniform4fv(sim.u.brush, brush);
+    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(sim.u.s, 0);
+    for (let i = 0; i < n; i++) {
+      gl.bindTexture(gl.TEXTURE_2D, tex[cur]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[1 - cur]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      cur = 1 - cur;
+    }
+  }
+  function draw() {
+    gl.useProgram(show.p); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height);
+    gl.bindTexture(gl.TEXTURE_2D, tex[cur]); gl.uniform1i(show.u.s, 0);
+    gl.uniform2f(show.u.px, 1 / SW, 1 / SH);
+    PALETTES[pal].forEach((c, i) => gl.uniform3fv(show.u["c" + i], c));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function frame() { if (!paused || brush[2]) step(paused ? 1 : 14); draw(); requestAnimationFrame(frame); }
+
+  const $ = (id) => document.getElementById(id);
+  function label() {
+    $("fk").textContent = `f ${F.toFixed(4)} · k ${K.toFixed(4)}`;
+    document.querySelectorAll("#presets button").forEach((b) => b.classList.toggle("on", PRESETS[b.textContent][0] === F && PRESETS[b.textContent][1] === K));
+  }
+  $("presets").innerHTML = Object.keys(PRESETS).map((n) => `<button>${n}</button>`).join("");
+  $("presets").addEventListener("click", (e) => { const p = PRESETS[e.target.textContent]; if (p) { [F, K] = p; label(); } });
+  $("palettes").innerHTML = Object.keys(PALETTES).map((n) => `<button class="sw" title="${n}" data-n="${n}" style="background:${SWATCH[n]}"></button>`).join("");
+  $("palettes").addEventListener("click", (e) => { const n = e.target.dataset.n; if (n) { pal = n; document.body.style.setProperty("--accent", SWATCH[n]); } });
+  $("seed").onclick = () => resize(false);
+  $("clear").onclick = () => resize(true);
+  $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; $("pause").classList.toggle("on", paused); };
+
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => resize(false), 200); });
+  label(); resize(false); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

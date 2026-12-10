@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Murmuration · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ffb36b; background: #1a1020; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
+    canvas#sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+    .title { position: absolute; left: 28px; top: 24px; pointer-events: none; color: #2a1420; }
+    .title h1 { margin: 0; font-size: clamp(30px, 4.4vw, 52px); letter-spacing: -0.02em; font-weight: 300; color: #fff3e4; text-shadow: 0 2px 20px rgba(120, 40, 60, .5); }
+    .title .sub { font-size: 14px; color: #ffe2c8; opacity: .85; max-width: 380px; }
+    .tools { position: absolute; right: 18px; top: 18px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
+    .tools button {
+      background: rgba(30, 14, 28, .45); backdrop-filter: blur(6px); color: #ffe9d6;
+      border: 1px solid rgba(255, 220, 200, .25); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: #fff0dd; color: #fff; background: rgba(30, 14, 28, .7); }
+    .hint { position: absolute; right: 22px; bottom: 20px; color: #f4d9c6; font-size: 12px; pointer-events: none; text-align: right; opacity: .8; }
+    .rules { position: absolute; left: 28px; bottom: 20px; color: #f4d9c6; font-size: 12px; line-height: 1.7; opacity: .8; pointer-events: none; }
+    .rules b { color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="sky"></canvas>
+    <div class="title">
+      <h1>Murmuration</h1>
+      <div class="sub">No starling leads. Each one only watches its nearest neighbours.</div>
+    </div>
+    <div class="tools">
+      <button data-n="700">700</button><button data-n="1500" class="on">1,500</button><button data-n="3000">3,000</button>
+      <button id="falcon" class="on">Falcon</button>
+    </div>
+    <div class="rules"><b>Don't crowd</b> the birds beside you · <b>Fly the way</b> they fly · <b>Stay close</b> to the flock</div>
+    <div class="hint">Your cursor is a falcon. Sweep it through the flock.</div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("sky"), ctx = cv.getContext("2d");
+  const MAX = 3000, R = 40, R2 = R * R, SEP2 = 13 * 13, FOCAL = 900, DEPTH = 700;
+  const px = new Float32Array(MAX), py = new Float32Array(MAX), pz = new Float32Array(MAX);
+  const vx = new Float32Array(MAX), vy = new Float32Array(MAX), vz = new Float32Array(MAX);
+  const cellOf = new Int32Array(MAX), order = new Int32Array(MAX);
+  let N = 1500, W = 0, H = 0, dpr = 1, bg = null, t = 0;
+  let gw = 0, gh = 0, start = new Int32Array(1);
+  const pred = { x: -999, y: -999, vx: 0, vy: 0, mouseAt: -1e9, auto: true, phase: 0 };
+
+  function place(i) {
+    px[i] = W * (0.35 + Math.random() * 0.3); py[i] = H * (0.3 + Math.random() * 0.2); pz[i] = Math.random() * DEPTH;
+    const a = Math.random() * 6.28; vx[i] = Math.cos(a) * 3; vy[i] = Math.sin(a) * 0.6; vz[i] = Math.sin(a * 3) * 1;
+  }
+
+  function paintSky() {
+    bg = document.createElement("canvas"); bg.width = W; bg.height = H;
+    const g = bg.getContext("2d");
+    const sky = g.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#2b1d4a"); sky.addColorStop(0.35, "#8a3f6e"); sky.addColorStop(0.62, "#f07a5f"); sky.addColorStop(0.8, "#ffc27a"); sky.addColorStop(1, "#ffe1a3");
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    const sx = W * 0.68, sy = H * 0.8;
+    const glow = g.createRadialGradient(sx, sy, 0, sx, sy, H * 0.6);
+    glow.addColorStop(0, "rgba(255,240,200,.9)"); glow.addColorStop(0.08, "rgba(255,210,150,.6)"); glow.addColorStop(1, "rgba(255,160,120,0)");
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#fff4d8"; g.beginPath(); g.arc(sx, sy, H * 0.045, 0, 7); g.fill();
+    // Thin clouds
+    g.globalAlpha = 0.18; g.fillStyle = "#fff";
+    for (let i = 0; i < 7; i++) { const cy = H * (0.5 + i * 0.05); g.fillRect(0, cy, W, 1.5 * dpr + i * 0.4 * dpr); }
+    g.globalAlpha = 1;
+    // Hills, far to near
+    const layers = [["#a4506a", 0.78, 0.018], ["#6b2f50", 0.84, 0.03], ["#2a1426", 0.9, 0.05]];
+    layers.forEach(([col, base, amp], k) => {
+      g.fillStyle = col; g.beginPath(); g.moveTo(0, H);
+      for (let x = 0; x <= W; x += 4 * dpr) {
+        const u = x / W;
+        g.lineTo(x, H * (base - amp * (Math.sin(u * 7 + k * 2) + 0.6 * Math.sin(u * 17 + k) + 0.3 * Math.sin(u * 41 + k * 5))));
+      }
+      g.lineTo(W, H); g.fill();
+    });
+    // Reeds in the foreground
+    g.strokeStyle = "#1a0b18"; g.lineWidth = 1.4 * dpr;
+    for (let i = 0; i < 160; i++) {
+      const x = Math.random() * W, h = H * (0.04 + Math.random() * 0.08), lean = (Math.random() - 0.5) * 20 * dpr;
+      g.beginPath(); g.moveTo(x, H); g.quadraticCurveTo(x, H - h * 0.6, x + lean, H - h); g.stroke();
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
+    gw = Math.ceil(W / R) + 2; gh = Math.ceil(H / R) + 2; start = new Int32Array(gw * gh + 1);
+    paintSky();
+    for (let i = 0; i < MAX; i++) place(i);
+  }
+
+  function step() {
+    // Bucket birds into a grid so each only checks nearby cells.
+    start.fill(0);
+    for (let i = 0; i < N; i++) {
+      const cx = Math.min(gw - 1, Math.max(0, (px[i] / R) | 0)), cy = Math.min(gh - 1, Math.max(0, (py[i] / R) | 0));
+      cellOf[i] = cy * gw + cx; start[cellOf[i] + 1]++;
+    }
+    for (let c = 0; c < gw * gh; c++) start[c + 1] += start[c];
+    const fill = start.slice(0, gw * gh);
+    for (let i = 0; i < N; i++) order[fill[cellOf[i]]++] = i;
+
+    // A wandering lure keeps the flock sweeping in big loops across the sky.
+    const lx = W * (0.5 + 0.3 * Math.sin(t * 0.0021) + 0.08 * Math.sin(t * 0.0067));
+    const ly = H * (0.38 + 0.13 * Math.sin(t * 0.0031 + 1) + 0.05 * Math.cos(t * 0.009));
+    const lz = DEPTH * (0.5 + 0.4 * Math.sin(t * 0.0017));
+    const s = dpr;
+    for (let i = 0; i < N; i++) {
+      let ax = 0, ay = 0, az = 0, cx = 0, cy = 0, cz = 0, sx = 0, sy = 0, sz = 0, n = 0;
+      const gx = cellOf[i] % gw, gy = (cellOf[i] / gw) | 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const yy = gy + oy; if (yy < 0 || yy >= gh) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const xx = gx + ox; if (xx < 0 || xx >= gw) continue;
+          const c = yy * gw + xx;
+          for (let k = start[c]; k < start[c + 1]; k++) {
+            const j = order[k]; if (j === i) continue;
+            const dx = px[j] - px[i], dy = py[j] - py[i], dz = (pz[j] - pz[i]) * 0.5, d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > R2) continue;
+            n++; ax += vx[j]; ay += vy[j]; az += vz[j]; cx += dx; cy += dy; cz += dz;
+            if (d2 < SEP2) { const f = 1 / (d2 + 1); sx -= dx * f; sy -= dy * f; sz -= dz * f; }
+          }
+        }
+      }
+      let fx = 0, fy = 0, fz = 0;
+      if (n) {
+        fx += (ax / n - vx[i]) * 0.06 + (cx / n) * 0.0035; fy += (ay / n - vy[i]) * 0.06 + (cy / n) * 0.0035; fz += (az / n - vz[i]) * 0.06 + (cz / n) * 0.0035;
+      }
+      fx += sx * 1.4; fy += sy * 1.4; fz += sz * 1.4;
+      fx += (lx - px[i]) * 0.00009; fy += (ly - py[i]) * 0.00012; fz += (lz - pz[i]) * 0.00006;
+      // Soft walls
+      if (px[i] < W * 0.06) fx += 0.12; else if (px[i] > W * 0.94) fx -= 0.12;
+      if (py[i] < H * 0.08) fy += 0.12; else if (py[i] > H * 0.68) fy -= 0.15;
+      if (pz[i] < 0) fz += 0.1; else if (pz[i] > DEPTH) fz -= 0.1;
+      // The falcon
+      const dx = px[i] - pred.x, dy = py[i] - pred.y, d2 = dx * dx + dy * dy, PR = 150 * s;
+      if (d2 < PR * PR) { const d = Math.sqrt(d2) + 1, f = (1 - d / PR) * 1.6; fx += (dx / d) * f; fy += (dy / d) * f; }
+      vx[i] += fx; vy[i] += fy; vz[i] += fz;
+      const sp = Math.hypot(vx[i], vy[i], vz[i]), lo = 2.2 * s, hi = 4.6 * s;
+      const k = sp < lo ? lo / sp : sp > hi ? hi / sp : 1;
+      vx[i] *= k; vy[i] *= k; vz[i] *= k;
+    }
+    for (let i = 0; i < N; i++) { px[i] += vx[i]; py[i] += vy[i]; pz[i] += vz[i]; }
+
+    // When you're not steering, a falcon makes a pass now and then.
+    const idle = performance.now() - pred.mouseAt > 2500;
+    if (idle && pred.auto) {
+      pred.phase--;
+      if (pred.phase <= 0) {
+        let mx = 0, my = 0; for (let i = 0; i < N; i += 7) { mx += px[i]; my += py[i]; }
+        mx /= Math.ceil(N / 7); my /= Math.ceil(N / 7);
+        const fromLeft = Math.random() < 0.5;
+        pred.x = fromLeft ? -50 : W + 50; pred.y = my + (Math.random() - 0.5) * H * 0.4;
+        const d = Math.hypot(mx - pred.x, my - pred.y); pred.vx = (mx - pred.x) / d * 11 * s; pred.vy = (my - pred.y) / d * 11 * s;
+        pred.phase = 420 + Math.random() * 300;
+      }
+      pred.x += pred.vx; pred.y += pred.vy;
+    } else if (idle) { pred.x = pred.y = -9999; }
+    t++;
+  }
+
+  function draw() {
+    ctx.drawImage(bg, 0, 0);
+    const buckets = [new Path2D(), new Path2D(), new Path2D()];
+    const cxs = W / 2, cys = H * 0.42;
+    for (let i = 0; i < N; i++) {
+      const sc = FOCAL / (FOCAL + pz[i]), x = cxs + (px[i] - cxs) * sc, y = cys + (py[i] - cys) * sc;
+      const sp = Math.hypot(vx[i], vy[i]) + 0.001, L = 2.6 * dpr * sc;
+      const b = sc > 0.8 ? 0 : sc > 0.66 ? 1 : 2;
+      // A tiny chevron: two wings that flap with a per-bird phase.
+      const ux = vx[i] / sp, uy = vy[i] / sp, flap = Math.sin(t * 0.5 + i) * 0.6 + 0.6;
+      buckets[b].moveTo(x - ux * L - uy * L * flap, y - uy * L + ux * L * flap);
+      buckets[b].lineTo(x + ux * L * 0.6, y + uy * L * 0.6);
+      buckets[b].lineTo(x - ux * L + uy * L * flap, y - uy * L - ux * L * flap);
+    }
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    [[1.7, "rgba(26,10,24,.92)"], [1.25, "rgba(40,16,34,.8)"], [0.9, "rgba(60,24,46,.6)"]].forEach(([w, c], k) => {
+      ctx.lineWidth = w * dpr; ctx.strokeStyle = c; ctx.stroke(buckets[k]);
+    });
+    if (pred.x > -100 && pred.x < W + 100) {
+      const a = Math.atan2(pred.vy || 0.01, pred.vx || 1);
+      ctx.save(); ctx.translate(pred.x, pred.y); ctx.rotate(a); ctx.fillStyle = "#12060f";
+      ctx.beginPath(); ctx.moveTo(10 * dpr, 0); ctx.lineTo(-6 * dpr, -14 * dpr); ctx.lineTo(-2 * dpr, 0); ctx.lineTo(-6 * dpr, 14 * dpr); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+  }
+
+  function frame() { step(); draw(); requestAnimationFrame(frame); }
+
+  let last = null;
+  cv.addEventListener("pointermove", (e) => {
+    const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * dpr, y = (e.clientY - r.top) * dpr;
+    if (last) { pred.vx = x - last[0]; pred.vy = y - last[1]; }
+    last = [x, y]; pred.x = x; pred.y = y; pred.mouseAt = performance.now();
+  });
+  cv.addEventListener("pointerleave", () => { last = null; pred.mouseAt = -1e9; pred.phase = 120; pred.x = pred.y = -9999; });
+  document.querySelectorAll(".tools [data-n]").forEach((b) => b.addEventListener("click", () => {
+    N = +b.dataset.n; document.querySelectorAll(".tools [data-n]").forEach((o) => o.classList.toggle("on", o === b));
+  }));
+  document.getElementById("falcon").addEventListener("click", (e) => { pred.auto = !pred.auto; e.target.classList.toggle("on", pred.auto); pred.x = pred.y = -9999; });
+
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
+  resize(); pred.phase = 300; requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

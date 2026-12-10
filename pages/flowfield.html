@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wind Ink · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #7cc4ff; background: #05060a; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
+    canvas#ink { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    .title { position: absolute; left: 26px; bottom: 24px; pointer-events: none; }
+    .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
+    .title .sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .tools { position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    .tools .group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .tools button {
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .tools .sw { width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+    .hint { position: absolute; right: 22px; bottom: 24px; color: var(--muted); font-size: 12px; pointer-events: none; text-align: right; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="ink"></canvas>
+    <div class="title">
+      <h1>Wind Ink</h1>
+      <div class="sub">Thousands of specks, each just following the wind under it.</div>
+    </div>
+    <div class="tools">
+      <div class="group" id="weather"></div>
+      <div class="group"><button id="trail">Trails fade</button><button id="clear">Clear</button><button id="save">Save PNG</button></div>
+      <div class="group" id="palettes"></div>
+    </div>
+    <div class="hint">Move to stir a whirlpool. Hold to stir harder.<br>Click a calm patch to change the wind.</div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("ink"), ctx = cv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+
+  // Improved Perlin noise, 3D (the third axis is time, so the wind slowly changes).
+  const P = new Uint8Array(512);
+  function reseed() {
+    const p = [...Array(256).keys()];
+    for (let i = 255; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [p[i], p[j]] = [p[j], p[i]]; }
+    for (let i = 0; i < 512; i++) P[i] = p[i & 255];
+  }
+  const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10), lerp = (a, b, t) => a + (b - a) * t;
+  function grad(h, x, y, z) { h &= 15; const u = h < 8 ? x : y, v = h < 4 ? y : h === 12 || h === 14 ? x : z; return ((h & 1) ? -u : u) + ((h & 2) ? -v : v); }
+  function noise(x, y, z) {
+    const X = Math.floor(x) & 255, Y = Math.floor(y) & 255, Z = Math.floor(z) & 255;
+    x -= Math.floor(x); y -= Math.floor(y); z -= Math.floor(z);
+    const u = fade(x), v = fade(y), w = fade(z);
+    const A = P[X] + Y, AA = P[A] + Z, AB = P[A + 1] + Z, B = P[X + 1] + Y, BA = P[B] + Z, BB = P[B + 1] + Z;
+    return lerp(lerp(lerp(grad(P[AA], x, y, z), grad(P[BA], x - 1, y, z), u), lerp(grad(P[AB], x, y - 1, z), grad(P[BB], x - 1, y - 1, z), u), v),
+      lerp(lerp(grad(P[AA + 1], x, y, z - 1), grad(P[BA + 1], x - 1, y, z - 1), u), lerp(grad(P[AB + 1], x, y - 1, z - 1), grad(P[BB + 1], x - 1, y - 1, z - 1), u), v), w);
+  }
+
+  const PALETTES = {
+    Glacier: ["#1b3a6b", "#2f6db5", "#7cc4ff", "#c8ecff", "#ffffff"],
+    Sunset: ["#5b1a4a", "#b8325a", "#ff6b5a", "#ffb35a", "#ffe9a8"],
+    Moss: ["#16352b", "#2c6e4a", "#6be3a5", "#c7f0a0", "#f4ffe0"],
+    Neon: ["#ff2fa6", "#8a3bff", "#00d4ff", "#4dffb8", "#fff04d"],
+  };
+  const WEATHER = { Calm: { scale: 0.0016, speed: 1.1, drift: 0.0006 }, Breeze: { scale: 0.003, speed: 1.6, drift: 0.0012 }, Storm: { scale: 0.006, speed: 2.4, drift: 0.003 } };
+  let pal = "Glacier", wx = WEATHER.Breeze, fadeOn = true, t = 0;
+  let W = 0, H = 0, dpr = 1, parts = [];
+  const mouse = { x: -1e9, y: -1e9, down: false, moved: 0 };
+
+  function spawn(p) { p.x = Math.random() * W; p.y = Math.random() * H; p.life = 80 + Math.random() * 220; return p; }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
+    const n = Math.min(9000, Math.round((W * H) / (220 * dpr * dpr)));
+    parts = Array.from({ length: n }, (_, i) => spawn({ c: i % 5 }));
+    clear();
+  }
+  function clear() { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#05060a"; ctx.fillRect(0, 0, W, H); }
+
+  function frame() {
+    if (fadeOn) { ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "rgba(5,6,10,0.035)"; ctx.fillRect(0, 0, W, H); }
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineWidth = 1.1 * dpr; ctx.lineCap = "round";
+    const cols = PALETTES[pal], paths = cols.map(() => new Path2D());
+    const sc = wx.scale / dpr, sp = wx.speed * dpr, R = 160 * dpr, swirl = mouse.down ? 7 : 3.2;
+    const active = performance.now() - mouse.moved < 1500 || mouse.down;
+    for (const p of parts) {
+      const a = noise(p.x * sc, p.y * sc, t) * Math.PI * 3;
+      let vx = Math.cos(a) * sp, vy = Math.sin(a) * sp;
+      if (active) {
+        const dx = p.x - mouse.x, dy = p.y - mouse.y, d2 = dx * dx + dy * dy;
+        if (d2 < R * R) {
+          const d = Math.sqrt(d2) + 1, f = (1 - d / R) * swirl * dpr;
+          vx += (-dy / d) * f - (dx / d) * f * 0.15; vy += (dx / d) * f - (dy / d) * f * 0.15;
+        }
+      }
+      const path = paths[p.c];
+      path.moveTo(p.x, p.y); p.x += vx; p.y += vy; path.lineTo(p.x, p.y);
+      if (--p.life < 0 || p.x < 0 || p.y < 0 || p.x > W || p.y > H) spawn(p);
+    }
+    cols.forEach((c, i) => { ctx.strokeStyle = c; ctx.globalAlpha = fadeOn ? 0.55 : 0.18; ctx.stroke(paths[i]); });
+    ctx.globalAlpha = 1;
+    t += wx.drift;
+    requestAnimationFrame(frame);
+  }
+
+  cv.addEventListener("pointermove", (e) => { const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * dpr; mouse.y = (e.clientY - r.top) * dpr; mouse.moved = performance.now(); });
+  cv.addEventListener("pointerdown", (e) => { mouse.down = true; mouse.downAt = performance.now(); cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointerup", () => { mouse.down = false; if (performance.now() - mouse.downAt < 200) reseed(); });
+  cv.addEventListener("pointerleave", () => { mouse.x = mouse.y = -1e9; });
+
+  $("weather").innerHTML = Object.keys(WEATHER).map((n) => `<button class="${n === "Breeze" ? "on" : ""}">${n}</button>`).join("");
+  $("weather").addEventListener("click", (e) => { const w = WEATHER[e.target.textContent]; if (!w) return; wx = w; [...$("weather").children].forEach((b) => b.classList.toggle("on", b === e.target)); });
+  $("palettes").innerHTML = Object.keys(PALETTES).map((n) => `<button class="sw" title="${n}" data-n="${n}" style="background:${PALETTES[n][2]}"></button>`).join("");
+  $("palettes").addEventListener("click", (e) => { const n = e.target.dataset.n; if (n) { pal = n; document.body.style.setProperty("--accent", PALETTES[n][2]); } });
+  $("trail").onclick = () => { fadeOn = !fadeOn; $("trail").textContent = fadeOn ? "Trails fade" : "Trails stay"; $("trail").classList.toggle("on", !fadeOn); if (!fadeOn) clear(); };
+  $("clear").onclick = clear;
+  $("save").onclick = () => cv.toBlob((b) => { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "wind-ink.png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
+
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
+  reseed(); resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

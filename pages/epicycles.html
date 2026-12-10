@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circles All the Way Down · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff8fab; background: #07080d; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden;
+      background: radial-gradient(ellipse at 50% 45%, #141726 0%, #07080d 70%); }
+    canvas#epi { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+    .title { position: absolute; left: 26px; top: 22px; pointer-events: none; }
+    .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
+    .title .sub { font-size: 14px; color: var(--muted); max-width: 400px; }
+    .tools { position: absolute; right: 18px; top: 18px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 45%; }
+    .tools button {
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .count { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: 999px; padding: 8px 18px; font-size: 14px; }
+    .count input { width: min(320px, 40vw); accent-color: var(--accent); }
+    .count b { font-family: var(--mono); color: var(--accent); min-width: 7ch; display: inline-block; }
+    .hint { position: absolute; left: 26px; bottom: 26px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="epi"></canvas>
+    <div class="title">
+      <h1>Circles All the Way Down</h1>
+      <div class="sub">Any closed doodle can be redrawn by circles spinning on circles. That's a Fourier series.</div>
+    </div>
+    <div class="tools" id="shapes"></div>
+    <div class="count"><span><b id="n">0</b> circles</span><input id="slider" type="range" min="1" max="300" value="300"></div>
+    <div class="hint">Draw any loop on the canvas.</div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("epi"), ctx = cv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const N = 600;
+  let W = 0, H = 0, dpr = 1, coeffs = [], shown = 300, t = 0, trail = [], drawing = null, current = "Heart";
+
+  const TAU = Math.PI * 2;
+  const SHAPES = {
+    Heart: (u) => [16 * Math.sin(u) ** 3, -(13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u))],
+    Star: (u) => {
+      const k = 10, i = Math.floor((u / TAU) * k), f = (u / TAU) * k - i;
+      const pt = (j) => { const r = j % 2 ? 0.42 : 1, a = (j / k) * TAU - Math.PI / 2; return [Math.cos(a) * r, Math.sin(a) * r]; };
+      const a = pt(i), b = pt(i + 1); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    },
+    Infinity: (u) => [Math.sin(u), Math.sin(u) * Math.cos(u)],
+    Trefoil: (u) => [Math.sin(u) + 2 * Math.sin(2 * u), Math.cos(u) - 2 * Math.cos(2 * u)],
+    Square: (u) => {
+      const s = (u / TAU) * 4, i = Math.floor(s) % 4, f = s - Math.floor(s);
+      const c = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]]; return [c[i][0] + (c[i + 1][0] - c[i][0]) * f, c[i][1] + (c[i + 1][1] - c[i][1]) * f];
+    },
+  };
+
+  // Spread points evenly along the outline, then centre and scale to fit.
+  function resample(pts) {
+    pts = pts.concat([pts[0]]);
+    const seg = [0]; for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const L = seg[seg.length - 1], out = []; let j = 0;
+    for (let i = 0; i < N; i++) {
+      const d = (i / N) * L; while (j < seg.length - 2 && seg[j + 1] < d) j++;
+      const f = (d - seg[j]) / (seg[j + 1] - seg[j] || 1);
+      out.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * f, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * f]);
+    }
+    return out;
+  }
+  function normalise(pts) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    pts.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+    const s = 1 / Math.max(x1 - x0, y1 - y0, 1e-9), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    return pts.map(([x, y]) => [(x - cx) * s, (y - cy) * s]);
+  }
+  function dft(pts) {
+    const out = [];
+    for (let k = 0; k < N; k++) {
+      let re = 0, im = 0;
+      for (let n = 0; n < N; n++) { const a = (TAU * k * n) / N; re += pts[n][0] * Math.cos(a) + pts[n][1] * Math.sin(a); im += pts[n][1] * Math.cos(a) - pts[n][0] * Math.sin(a); }
+      re /= N; im /= N;
+      out.push({ freq: k < N / 2 ? k : k - N, amp: Math.hypot(re, im), phase: Math.atan2(im, re) });
+    }
+    // Keep the constant term first (it's the anchor), then biggest circles first.
+    const c0 = out.shift(); out.sort((a, b) => b.amp - a.amp); out.unshift(c0);
+    return out;
+  }
+  function load(rawPts) {
+    coeffs = dft(normalise(resample(rawPts)));
+    $("slider").max = coeffs.length; shown = Math.min(+$("slider").value, coeffs.length);
+    t = 0; trail = [];
+    label();
+  }
+  function loadShape(name) {
+    current = name; const f = SHAPES[name]; load(Array.from({ length: 400 }, (_, i) => f((i / 400) * TAU)));
+    [...$("shapes").children].forEach((b) => b.classList.toggle("on", b.textContent === name));
+  }
+  function label() { $("n").textContent = shown; }
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr); trail = [];
+  }
+
+  function frame() {
+    ctx.clearRect(0, 0, W, H);
+    const S = Math.min(W, H) * 0.62, ox = W / 2, oy = H / 2 + 10 * dpr;
+    if (drawing) {
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 * dpr; ctx.beginPath();
+      drawing.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    } else if (coeffs.length) {
+      let x = ox, y = oy;
+      ctx.lineWidth = 1 * dpr;
+      for (let i = 0; i < shown; i++) {
+        const c = coeffs[i], r = c.amp * S, a = c.freq * t + c.phase;
+        const nx = x + r * Math.cos(a), ny = y + r * Math.sin(a);
+        if (i > 0 && r > 0.4 * dpr) {
+          const fade = Math.max(0.05, 0.35 - i * 0.004);
+          ctx.strokeStyle = `rgba(160,180,255,${fade * 0.5})`; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+          ctx.strokeStyle = `rgba(230,235,255,${fade * 1.6})`; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+        }
+        x = nx; y = ny;
+      }
+      trail.push([x, y]);
+      const keep = Math.round(N * 0.98); if (trail.length > keep) trail.shift();
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.lineWidth = (pass ? 2.2 : 9) * dpr;
+        for (let i = 1; i < trail.length; i++) {
+          const u = i / trail.length;
+          ctx.strokeStyle = pass ? `hsla(${330 + u * 40},95%,${60 + u * 20}%,${u})` : `hsla(340,95%,60%,${u * 0.08})`;
+          ctx.beginPath(); ctx.moveTo(trail[i - 1][0], trail[i - 1][1]); ctx.lineTo(trail[i][0], trail[i][1]); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 3.5 * dpr, 0, TAU); ctx.fill();
+      t += TAU / N;
+      if (t >= TAU) t -= TAU;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
+  cv.addEventListener("pointerdown", (e) => { drawing = [at(e)]; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", (e) => { if (drawing) { const p = at(e), q = drawing[drawing.length - 1]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 2) drawing.push(p); } });
+  cv.addEventListener("pointerup", () => {
+    const d = drawing; drawing = null;
+    if (d && d.length > 10) { current = null; [...$("shapes").children].forEach((b) => b.classList.remove("on")); load(d); }
+  });
+
+  $("shapes").innerHTML = Object.keys(SHAPES).map((n) => `<button>${n}</button>`).join("");
+  $("shapes").addEventListener("click", (e) => { if (SHAPES[e.target.textContent]) loadShape(e.target.textContent); });
+  $("slider").addEventListener("input", (e) => { shown = +e.target.value; trail = []; label(); });
+
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
+  resize(); $("slider").value = 60; loadShape("Heart"); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

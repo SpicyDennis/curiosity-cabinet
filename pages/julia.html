@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Map of Worlds · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #b48cff; background: #000; }
+    .stage { display: grid; grid-template-columns: 1fr 1fr; height: calc(100vh - 49px); min-height: 520px; gap: 2px; background: #11131b; }
+    .pane { position: relative; overflow: hidden; background: #000; }
+    .pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #mand { cursor: crosshair; }
+    #jul { cursor: grab; }
+    .label { position: absolute; left: 20px; top: 16px; pointer-events: none; text-shadow: 0 1px 10px #000; }
+    .label h2 { margin: 0; font-size: 20px; font-weight: 400; }
+    .label .sub { font-family: var(--mono); font-size: 12px; color: #c9cfdc; }
+    .marker { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 2px solid #fff; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 2px rgba(0,0,0,.5), 0 0 14px #fff; }
+    .marker.locked { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0,0,0,.5), 0 0 14px var(--accent); }
+    .tools { position: absolute; right: 14px; top: 14px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 70%; }
+    .tools button {
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .hint { position: absolute; left: 20px; bottom: 14px; color: #aab2c4; font-size: 12px; pointer-events: none; text-shadow: 0 1px 8px #000; }
+    @media (max-width: 760px) { .stage { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <div class="pane" id="mpane">
+      <canvas id="mand"></canvas>
+      <div class="marker" id="marker"></div>
+      <div class="label"><h2>The Mandelbrot set</h2><div class="sub">every point here is a whole world →</div></div>
+      <div class="tools"><button id="tour">Walk the edge</button><button id="home">Reset view</button></div>
+      <div class="hint">Hover to pick a point · click to pin it · scroll to zoom · drag to pan</div>
+    </div>
+    <div class="pane" id="jpane">
+      <canvas id="jul"></canvas>
+      <div class="label"><h2>Its Julia set</h2><div class="sub" id="cval"></div></div>
+      <div class="tools" id="pals"></div>
+      <div class="hint">Inside the black, the world is connected. Outside, it shatters into dust.</div>
+    </div>
+  </section>
+
+<script>
+(() => {
+  const FS = `
+    precision highp float;
+    uniform vec2 res, center, c; uniform float scale, iters, julia, aa, shift;
+    uniform vec3 pa, pb, pc, pd;
+    vec3 shade(vec2 p){
+      vec2 z = julia > .5 ? p : vec2(0.), k = julia > .5 ? c : p;
+      float n = 0., m2 = 0.;
+      for (int i = 0; i < 2000; i++) {
+        if (float(i) >= iters) break;
+        z = vec2(z.x*z.x - z.y*z.y, 2.*z.x*z.y) + k;
+        m2 = dot(z, z);
+        if (m2 > 1024.) break;
+        n += 1.;
+      }
+      if (n >= iters) return vec3(.01, .01, .03);
+      float sn = n - log2(log2(m2)) + 4.;
+      float t = sqrt(sn) * .22 + shift;
+      vec3 col = pa + pb * cos(6.28318 * (pc * t + pd));
+      return col * (1. - exp(-sn * .25));
+    }
+    void main(){
+      vec3 col = vec3(0.);
+      for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+        if (float(i) >= aa || float(j) >= aa) continue;
+        vec2 o = (vec2(i, j) + .5) / aa - .5;
+        vec2 p = (gl_FragCoord.xy + o - res * .5) / res.y * scale + center;
+        col += shade(p);
+      }
+      gl_FragColor = vec4(col / (aa * aa), 1.);
+    }`;
+  const VS = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`;
+  const PALS = {
+    Electric: [[.5, .5, .5], [.5, .5, .5], [1, 1, 1], [0, .1, .2]],
+    Fire: [[.5, .5, .5], [.5, .5, .5], [1, .7, .4], [0, .15, .2]],
+    Ocean: [[.5, .5, .5], [.5, .5, .5], [1, 1, .5], [.8, .9, .3]],
+    Candy: [[.8, .5, .4], [.2, .4, .2], [2, 1, 1], [0, .25, .25]],
+  };
+  let pal = "Electric", shift = 0;
+
+  function renderer(canvas, julia) {
+    const gl = canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: true });
+    const pr = gl.createProgram();
+    [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]].forEach(([t, s]) => {
+      const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh));
+      gl.attachShader(pr, sh);
+    });
+    gl.linkProgram(pr); gl.useProgram(pr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const U = (n) => gl.getUniformLocation(pr, n);
+    const view = { cx: julia ? 0 : -0.6, cy: 0, scale: julia ? 3.2 : 2.8, dirty: true, still: 0 };
+    return {
+      view, canvas,
+      draw(c, moving) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        gl.viewport(0, 0, w, h);
+        gl.uniform2f(U("res"), w, h); gl.uniform2f(U("center"), view.cx, view.cy); gl.uniform1f(U("scale"), view.scale);
+        gl.uniform2f(U("c"), c[0], c[1]); gl.uniform1f(U("julia"), julia ? 1 : 0); gl.uniform1f(U("shift"), shift);
+        gl.uniform1f(U("iters"), Math.min(2000, 160 + 90 * Math.max(0, Math.log2(3 / view.scale))));
+        gl.uniform1f(U("aa"), moving ? 1 : 2);
+        const P = PALS[pal]; ["pa", "pb", "pc", "pd"].forEach((n, i) => gl.uniform3fv(U(n), P[i]));
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      },
+      toPlane(e) {
+        const r = canvas.getBoundingClientRect();
+        return [(e.clientX - r.left - r.width / 2) / r.height * view.scale + view.cx, (r.height / 2 - (e.clientY - r.top)) / r.height * view.scale + view.cy];
+      },
+      toScreen(x, y) {
+        const r = canvas.getBoundingClientRect();
+        return [(x - view.cx) / view.scale * r.height + r.width / 2, r.height / 2 - (y - view.cy) / view.scale * r.height];
+      },
+    };
+  }
+
+  const M = renderer(document.getElementById("mand"), false), J = renderer(document.getElementById("jul"), true);
+  let c = [-0.7269, 0.1889], locked = false, tour = null, lastMove = 0;
+  const marker = document.getElementById("marker");
+
+  function panZoom(R, onHover) {
+    const cv = R.canvas; let drag = null;
+    cv.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const [x, y] = R.toPlane(e), f = Math.exp(e.deltaY * 0.0015);
+      R.view.cx = x + (R.view.cx - x) * f; R.view.cy = y + (R.view.cy - y) * f; R.view.scale = Math.max(1e-5, Math.min(6, R.view.scale * f));
+      R.view.dirty = true; lastMove = performance.now();
+    }, { passive: false });
+    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: R.view.cx, cy: R.view.cy, moved: false }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove", (e) => {
+      if (drag) {
+        const h = cv.getBoundingClientRect().height, dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+        if (drag.moved) { R.view.cx = drag.cx - dx / h * R.view.scale; R.view.cy = drag.cy + dy / h * R.view.scale; R.view.dirty = true; lastMove = performance.now(); }
+      } else if (onHover) onHover(e, false);
+    });
+    cv.addEventListener("pointerup", (e) => { if (drag && !drag.moved && onHover) onHover(e, true); drag = null; });
+  }
+  panZoom(M, (e, click) => {
+    if (click) { locked = !locked; stopTour(); }
+    if (!locked || click) { c = M.toPlane(e); J.view.dirty = true; lastMove = performance.now(); }
+  });
+  panZoom(J, null);
+
+  function stopTour() { tour = null; document.getElementById("tour").classList.remove("on"); }
+  document.getElementById("tour").onclick = (e) => {
+    if (tour !== null) return stopTour();
+    tour = 0; locked = true; e.target.classList.add("on");
+  };
+  document.getElementById("home").onclick = () => { Object.assign(M.view, { cx: -0.6, cy: 0, scale: 2.8, dirty: true }); Object.assign(J.view, { cx: 0, cy: 0, scale: 3.2, dirty: true }); };
+  const pals = document.getElementById("pals");
+  pals.innerHTML = Object.keys(PALS).map((n) => `<button class="${n === pal ? "on" : ""}">${n}</button>`).join("") + `<button id="cyc">Cycle</button>`;
+  let cycling = false;
+  pals.addEventListener("click", (e) => {
+    if (e.target.id === "cyc") { cycling = !cycling; e.target.classList.toggle("on", cycling); return; }
+    if (!PALS[e.target.textContent]) return;
+    pal = e.target.textContent; [...pals.children].forEach((b) => b.id || b.classList.toggle("on", b === e.target)); M.view.dirty = J.view.dirty = true;
+  });
+
+  let prevC = "";
+  function frame() {
+    const now = performance.now();
+    if (tour !== null) {
+      // Just outside the main cardioid's rim, where the Julia sets are the most ornate.
+      tour += 0.0025; const th = tour, r = 1.02;
+      c = [r * (Math.cos(th) / 2 - Math.cos(2 * th) / 4), r * (Math.sin(th) / 2 - Math.sin(2 * th) / 4)];
+      J.view.dirty = true; lastMove = now;
+    }
+    if (cycling) { shift += 0.004; M.view.dirty = J.view.dirty = true; lastMove = now; }
+    const moving = now - lastMove < 250;
+    for (const R of [M, J]) if (R.view.dirty || (!moving && R.view.still === 1)) { R.draw(c, moving); R.view.still = moving ? 1 : 2; R.view.dirty = false; }
+    const [sx, sy] = M.toScreen(c[0], c[1]);
+    marker.style.left = sx + "px"; marker.style.top = sy + "px"; marker.classList.toggle("locked", locked);
+    const label = `c = ${c[0].toFixed(4)} ${c[1] < 0 ? "−" : "+"} ${Math.abs(c[1]).toFixed(4)}i`;
+    if (label !== prevC) { document.getElementById("cval").textContent = label; prevC = label; }
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener("resize", () => { M.view.dirty = J.view.dirty = true; });
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

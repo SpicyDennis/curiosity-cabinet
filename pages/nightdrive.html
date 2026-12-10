@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Drive · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ff4fd8; background: #0b0221; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
+    canvas#road { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .scan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+    .logo { position: absolute; left: 0; right: 0; top: 9%; text-align: center; pointer-events: none; transition: opacity 1.5s, transform 1.5s; }
+    .logo h1 {
+      margin: 0; font-size: clamp(44px, 9vw, 120px); font-style: italic; font-weight: 900; letter-spacing: 0.04em; line-height: 1;
+      background: linear-gradient(180deg, #e8f6ff 0%, #8fd3ff 45%, #2b1055 50%, #ff7ad9 56%, #ffe0f7 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      filter: drop-shadow(0 0 18px rgba(255, 79, 216, .55)) drop-shadow(0 4px 0 #2a0a3d);
+    }
+    .logo .tag { font-family: "Brush Script MT", "Segoe Script", cursive; color: #ff4fd8; font-size: clamp(22px, 3.4vw, 42px); margin-top: -0.3em; transform: rotate(-6deg); text-shadow: 0 0 12px #ff4fd8, 0 0 30px #ff4fd8; }
+    .logo.gone { opacity: 0; transform: translateY(-30px); }
+    .go { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); background: rgba(20, 4, 40, .6); color: #fff; border: 2px solid #ff4fd8; border-radius: 4px;
+      padding: 12px 26px; font: inherit; font-size: 16px; letter-spacing: .2em; text-transform: uppercase; cursor: pointer; box-shadow: 0 0 20px #ff4fd8, inset 0 0 12px rgba(255, 79, 216, .4); }
+    .go:hover { background: rgba(255, 79, 216, .2); }
+    .dash { position: absolute; right: 18px; top: 16px; display: flex; gap: 6px; }
+    .dash button { background: rgba(20, 4, 40, .6); color: #ffd6f4; border: 1px solid rgba(255, 79, 216, .5); border-radius: 4px; padding: 5px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+    .dash button:hover, .dash button.on { border-color: #ff4fd8; color: #fff; box-shadow: 0 0 10px rgba(255, 79, 216, .6); }
+    .hint { position: absolute; left: 18px; bottom: 14px; color: #c9a5ff; font-size: 12px; opacity: .8; pointer-events: none; font-family: var(--mono); }
+    .speedo { position: absolute; right: 18px; bottom: 12px; font-family: var(--mono); color: #6ff3ff; text-shadow: 0 0 8px #6ff3ff; font-size: 22px; pointer-events: none; }
+    .speedo small { font-size: 11px; opacity: .7; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="road"></canvas>
+    <div class="scan"></div>
+    <div class="logo" id="logo"><h1>NIGHT DRIVE</h1><div class="tag">no destination</div></div>
+    <button class="go" id="go">Start the engine</button>
+    <div class="dash"><button id="mute">Sound on</button><button id="pal">Palette</button></div>
+    <div class="hint">← → steer · ↑ ↓ speed · or just move the mouse</div>
+    <div class="speedo"><span id="kmh">88</span> <small>MPH</small></div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("road"), ctx = cv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const PALS = [
+    { sky: ["#0b0221", "#2d0a4e", "#a1236f", "#ff6a5c"], sunTop: "#ffe45c", sunBot: "#ff2d95", grid: "#ff4fd8", edge: "#6ff3ff", ground: "#12022a" },
+    { sky: ["#01030f", "#071a4a", "#155c9e", "#41e2d8"], sunTop: "#d9fff8", sunBot: "#2ec5ff", grid: "#38f0ff", edge: "#ff6bd6", ground: "#020a1e" },
+    { sky: ["#090101", "#3a0608", "#a8261b", "#ffb347"], sunTop: "#fff3b0", sunBot: "#ff5a1f", grid: "#ff7a2f", edge: "#ffd35c", ground: "#140303" },
+  ];
+  let pal = PALS[0], palI = 0;
+  let W = 0, H = 0, dpr = 1, stars = [], ridges = [];
+  let camX = 0, targetX = 0, speed = 1, targetSpeed = 1, travel = 0, beat = 0;
+  const keys = {};
+
+  function ridge(n, rough, seed) {
+    const pts = []; let r = seed;
+    const rand = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+    for (let i = 0; i <= n; i++) pts.push(rand() * rough + (Math.sin(i * 0.7 + seed) * 0.3 + 0.3) * rough);
+    // flatten a gap in the middle where the road runs
+    const mid = n / 2; for (let i = 0; i <= n; i++) { const d = Math.abs(i - mid) / mid; pts[i] *= Math.min(1, d * 1.8 + 0.05); }
+    return pts;
+  }
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
+    stars = Array.from({ length: 220 }, () => [Math.random() * W, Math.random() * H * 0.55, Math.random(), Math.random() * 6]);
+    ridges = [ridge(40, 1, 7), ridge(28, 1, 31)];
+  }
+
+  const sunCanvas = document.createElement("canvas"), sctx = sunCanvas.getContext("2d");
+  function drawSun(cx, cy, r, pulse) {
+    const s = Math.ceil(r * 2.2); sunCanvas.width = sunCanvas.height = s;
+    const o = s / 2, g = sctx.createLinearGradient(0, o - r, 0, o + r);
+    g.addColorStop(0, pal.sunTop); g.addColorStop(1, pal.sunBot);
+    sctx.fillStyle = g; sctx.beginPath(); sctx.arc(o, o, r, 0, 7); sctx.fill();
+    sctx.globalCompositeOperation = "destination-out";
+    const shift = (travel * 0.6) % 1;
+    for (let i = 0; i < 9; i++) {
+      const u = (i + shift) / 9, y = o + r * (0.05 + u * 0.95), h = r * (0.012 + u * 0.075);
+      sctx.fillRect(0, y, s, h);
+    }
+    sctx.globalCompositeOperation = "source-over";
+    ctx.save(); ctx.shadowColor = pal.sunBot; ctx.shadowBlur = (50 + pulse * 40) * dpr;
+    ctx.drawImage(sunCanvas, cx - o, cy - o); ctx.restore();
+  }
+
+  function frame(now) {
+    // steering and speed
+    if (keys.ArrowLeft) targetX -= 0.02; if (keys.ArrowRight) targetX += 0.02;
+    if (keys.ArrowUp) targetSpeed = Math.min(3, targetSpeed + 0.02); if (keys.ArrowDown) targetSpeed = Math.max(0.2, targetSpeed - 0.02);
+    targetX = Math.max(-1, Math.min(1, targetX));
+    camX += (targetX - camX) * 0.05; speed += (targetSpeed - speed) * 0.03;
+    travel += speed * 0.022;
+    $("kmh").textContent = Math.round(55 + speed * 33);
+    beat *= 0.9;
+    if (audio.on) { const k = audio.kicks; while (k.length && k[0] <= audio.ctx.currentTime) { k.shift(); beat = 1; } }
+
+    const hz = H * 0.6;
+    const sky = ctx.createLinearGradient(0, 0, 0, hz);
+    pal.sky.forEach((c, i) => sky.addColorStop(i / (pal.sky.length - 1), c));
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, hz + 1);
+    for (const [x, y, z, t] of stars) {
+      ctx.fillStyle = `rgba(255,255,255,${(0.3 + z * 0.6) * (0.7 + 0.3 * Math.sin(now * 0.003 + t)) * (1 - y / hz)})`;
+      ctx.fillRect(((x - camX * 20 * z * dpr) % W + W) % W, y, (1 + z) * dpr, (1 + z) * dpr);
+    }
+    const sunR = Math.min(W, H) * 0.2;
+    drawSun(W / 2 - camX * 30 * dpr, hz - sunR * 0.55, sunR, beat);
+
+    // mountains: far then near, neon rims
+    ridges.forEach((pts, li) => {
+      const span = W * (1.4 + li * 0.3), x0 = W / 2 - span / 2 - camX * (60 + li * 90) * dpr, hgt = H * (0.17 - li * 0.06);
+      ctx.beginPath(); ctx.moveTo(x0, hz);
+      pts.forEach((v, i) => ctx.lineTo(x0 + (i / (pts.length - 1)) * span, hz - v * hgt));
+      ctx.lineTo(x0 + span, hz); ctx.closePath();
+      ctx.fillStyle = li ? "#16052c" : "#1f0a3a"; ctx.fill();
+      ctx.save(); ctx.shadowColor = pal.edge; ctx.shadowBlur = 12 * dpr; ctx.strokeStyle = pal.edge; ctx.globalAlpha = li ? 0.9 : 0.5; ctx.lineWidth = 1.5 * dpr; ctx.stroke(); ctx.restore();
+    });
+
+    // ground and grid
+    const gg = ctx.createLinearGradient(0, hz, 0, H); gg.addColorStop(0, pal.ground); gg.addColorStop(1, "#000");
+    ctx.fillStyle = gg; ctx.fillRect(0, hz, W, H - hz);
+    const camH = H - hz, F = 1, vx = W / 2;
+    ctx.save(); ctx.shadowColor = pal.grid; ctx.shadowBlur = 8 * dpr; ctx.strokeStyle = pal.grid; ctx.lineWidth = 1.4 * dpr;
+    ctx.beginPath();
+    const off = travel % 1;
+    for (let i = 0; i < 40; i++) {
+      const z = 1 + i - off; if (z <= 0.05) continue;
+      const y = hz + camH * F / z; ctx.globalAlpha = 1; ctx.moveTo(0, y); ctx.lineTo(W, y);
+    }
+    for (let k = -60; k <= 60; k++) {
+      const wx = k * 0.25 - camX * 1.5, zN = 0.35;
+      ctx.moveTo(vx + (wx * W) / zN * 0.5, hz + camH / zN); ctx.lineTo(vx, hz);
+    }
+    ctx.stroke();
+    // the road: two bright edges and a dashed centre line
+    ctx.strokeStyle = pal.edge; ctx.shadowColor = pal.edge; ctx.lineWidth = 2.5 * dpr; ctx.beginPath();
+    [-0.75, 0.75].forEach((e) => { const wx = e - camX * 1.5; ctx.moveTo(vx + (wx * W) / 0.35 * 0.5, hz + camH / 0.35); ctx.lineTo(vx, hz); });
+    ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.shadowColor = "#fff";
+    for (let i = 0; i < 30; i++) {
+      const z1 = 0.4 + i * 1.2 - (travel * 1.0) % 1.2, z2 = z1 + 0.5; if (z1 <= 0.3) continue;
+      const wx = -camX * 1.5, x1 = vx + wx * W * 0.5 / z1, x2 = vx + wx * W * 0.5 / z2, y1 = hz + camH / z1, y2 = hz + camH / z2, w1 = 6 * dpr / z1, w2 = 6 * dpr / z2;
+      ctx.beginPath(); ctx.moveTo(x1 - w1, y1); ctx.lineTo(x1 + w1, y1); ctx.lineTo(x2 + w2, y2); ctx.lineTo(x2 - w2, y2); ctx.fill();
+    }
+    ctx.restore();
+    // horizon haze
+    const hzg = ctx.createLinearGradient(0, hz - 30 * dpr, 0, hz + 30 * dpr);
+    hzg.addColorStop(0, "rgba(255,80,200,0)"); hzg.addColorStop(0.5, `rgba(255,120,220,${0.35 + beat * 0.2})`); hzg.addColorStop(1, "rgba(255,80,200,0)");
+    ctx.fillStyle = hzg; ctx.fillRect(0, hz - 30 * dpr, W, 60 * dpr);
+    requestAnimationFrame(frame);
+  }
+
+  // ---- A little synth band: bass, arpeggio, pad and drums, scheduled on the audio clock ----
+  const audio = { on: false, ctx: null, kicks: [], step: 0, next: 0, timer: null };
+  const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  const CHORDS = [[57, 60, 64], [57, 60, 65], [55, 60, 64], [55, 59, 62]], ROOTS = [33, 29, 36, 31];
+  function startAudio() {
+    const a = audio.ctx = audio.ctx || new (window.AudioContext || window.webkitAudioContext)();
+    if (!audio.bus) {
+      audio.bus = a.createGain(); audio.bus.gain.value = 0.55; audio.bus.connect(a.destination);
+      const d = a.createDelay(); d.delayTime.value = 0.45; const fb = a.createGain(); fb.gain.value = 0.38; const lp = a.createBiquadFilter(); lp.frequency.value = 2400;
+      d.connect(lp).connect(fb).connect(d); lp.connect(audio.bus); audio.delay = d;
+      const len = a.sampleRate; audio.noise = a.createBuffer(1, len, a.sampleRate); const nd = audio.noise.getChannelData(0); for (let i = 0; i < len; i++) nd[i] = Math.random() * 2 - 1;
+    }
+    a.resume(); audio.on = true; audio.next = a.currentTime + 0.1; audio.step = 0;
+    clearInterval(audio.timer); audio.timer = setInterval(schedule, 25);
+  }
+  function stopAudio() { audio.on = false; clearInterval(audio.timer); audio.kicks = []; if (audio.ctx) audio.ctx.suspend(); }
+  function voice(type, freq, t, dur, vol, cutoff, toDelay) {
+    const a = audio.ctx, o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
+    o.type = type; o.frequency.value = freq; f.frequency.value = cutoff;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(0.01, dur / 4)); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(f).connect(g).connect(audio.bus); if (toDelay) g.connect(audio.delay);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  function noise(t, dur, vol, type, freq) {
+    const a = audio.ctx, s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+    s.buffer = audio.noise; f.type = type; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    s.connect(f).connect(g).connect(audio.bus); s.start(t); s.stop(t + dur + 0.02);
+  }
+  function schedule() {
+    const a = audio.ctx, sixteenth = 60 / 100 / 4;
+    while (audio.next < a.currentTime + 0.12) {
+      const t = audio.next, st = audio.step % 16, bar = Math.floor(audio.step / 16) % 4, ch = CHORDS[bar];
+      if (st % 4 === 0) { // kick
+        const o = a.createOscillator(), g = a.createGain();
+        o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.15);
+        g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        o.connect(g).connect(audio.bus); o.start(t); o.stop(t + 0.32); audio.kicks.push(t);
+      }
+      if (st === 4 || st === 12) noise(t, 0.18, 0.35, "bandpass", 1800);
+      if (st % 2 === 1) noise(t, 0.04, 0.12, "highpass", 8000);
+      if (st % 2 === 0) voice("sawtooth", mtof(ROOTS[bar] + (st % 4 === 2 ? 12 : 0)), t, sixteenth * 1.8, 0.22, 500);
+      const arp = [0, 1, 2, 1][st % 4] + (st >= 8 ? 3 : 0), note = ch[arp % 3] + 12 * Math.floor(arp / 3) + 12;
+      voice("square", mtof(note), t, sixteenth * 0.9, 0.045, 2600, true);
+      if (st === 0) ch.forEach((m) => [-6, 6].forEach((det) => {
+        const o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
+        o.type = "sawtooth"; o.frequency.value = mtof(m); o.detune.value = det; f.frequency.value = 900;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.025, t + 0.6); g.gain.linearRampToValueAtTime(0, t + sixteenth * 16);
+        o.connect(f).connect(g).connect(audio.bus); o.start(t); o.stop(t + sixteenth * 16 + 0.05);
+      }));
+      audio.next += sixteenth; audio.step++;
+    }
+  }
+
+  $("go").onclick = () => { $("go").remove(); $("logo").classList.add("gone"); startAudio(); $("mute").textContent = "Sound off"; $("mute").classList.add("on"); targetSpeed = 1.6; };
+  $("mute").onclick = () => { if (audio.on) { stopAudio(); $("mute").textContent = "Sound on"; $("mute").classList.remove("on"); } else { startAudio(); $("mute").textContent = "Sound off"; $("mute").classList.add("on"); } };
+  $("pal").onclick = () => { palI = (palI + 1) % PALS.length; pal = PALS[palI]; document.body.style.setProperty("--accent", pal.grid); };
+  window.addEventListener("keydown", (e) => { if (e.key.startsWith("Arrow")) { keys[e.key] = true; e.preventDefault(); } });
+  window.addEventListener("keyup", (e) => (keys[e.key] = false));
+  cv.addEventListener("pointermove", (e) => { const r = cv.getBoundingClientRect(); targetX = ((e.clientX - r.left) / r.width - 0.5) * 2; });
+  window.addEventListener("resize", resize);
+  resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

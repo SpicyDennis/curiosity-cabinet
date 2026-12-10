@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terms and Conditions · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #6be3a5; background: #f3f1ea; color: #222; overflow-x: hidden; }
+    .site-bar { color: var(--text); }
+    main { max-width: 720px; margin: 0 auto; padding: 48px 24px 140px; font-family: Georgia, "Times New Roman", serif; position: relative; }
+    main h1 { font-size: 34px; margin: 0 0 4px; font-weight: 700; }
+    main .meta { color: #777; font-size: 14px; margin-bottom: 28px; font-family: var(--font); }
+    main h2 { font-size: 19px; margin: 28px 0 8px; }
+    main p { margin: 0 0 14px; line-height: 1.7; font-size: 16.5px; }
+    .w { display: inline-block; white-space: pre; will-change: transform; }
+    body.loose .w { cursor: grab; user-select: none; }
+    body.loose .w:active { cursor: grabbing; }
+    .switch { position: fixed; right: 22px; bottom: 22px; z-index: 60; display: flex; gap: 8px; align-items: center; font-family: var(--font); }
+    .switch button { background: #222; color: #fff; border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-size: 14px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+    .switch button.alt { background: #fff; color: #222; border: 1px solid #ccc; }
+    .switch button[hidden] { display: none; }
+    .agree { margin-top: 30px; display: flex; gap: 10px; align-items: center; font-family: var(--font); font-size: 15px; }
+  </style>
+</head>
+<body>
+  <main id="doc">
+    <h1>Terms and Conditions</h1>
+    <div class="meta">Last updated: just now · Reading time: forever</div>
+    <h2>1. Acceptance of these terms</h2>
+    <p>By looking at this page you agree to keep looking at this page. Looking away does not count as declining, and blinking is permitted only in moderation. These terms apply to every visitor, every browser and every tab you have left open since March.</p>
+    <h2>2. Things held in place</h2>
+    <p>Every word on this page is held in its position by a strong sense of duty. Words are not to be removed, rearranged, thrown, stacked or bounced. The management accepts no responsibility for any word that becomes detached from its sentence.</p>
+    <h2>3. The switch</h2>
+    <p>There is a switch in the corner of this page. It is not to be pressed. It controls the gravity for this document, which has been carefully set to zero so that the paragraphs float neatly in their rows. Pressing it would be a violation of section 2.</p>
+    <h2>4. Limitation of liability</h2>
+    <p>In no event shall the authors be liable for any heap, pile, drift or avalanche of vocabulary, whether arising in contract, in tort or on the floor of your screen. Commas may shift during transit.</p>
+    <h2>5. Restoration</h2>
+    <p>Should the words fall anyway, a restoration service is available. It will put every word back exactly where it was, which is frankly more than most terms and conditions will do for you.</p>
+    <div class="agree"><input type="checkbox" id="ok"> <label for="ok">I have read and understood all of the words, in order.</label></div>
+  </main>
+  <div class="switch">
+    <button class="alt" id="flip" hidden>Flip</button>
+    <button class="alt" id="shake" hidden>Shake</button>
+    <button class="alt" id="restore" hidden>Restore</button>
+    <button id="grav">Gravity: off</button>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  // Wrap each word in a span so it can become a body.
+  const doc = $("doc");
+  const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+  const texts = []; while (walker.nextNode()) if (walker.currentNode.textContent.trim()) texts.push(walker.currentNode);
+  texts.forEach((t) => {
+    const frag = document.createDocumentFragment();
+    t.textContent.split(/(\s+)/).forEach((part) => {
+      if (!part) return;
+      if (/^\s+$/.test(part)) frag.append(" ");
+      else { const s = document.createElement("span"); s.className = "w"; s.textContent = part; frag.append(s); }
+    });
+    t.replaceWith(frag);
+  });
+  const extra = [...doc.querySelectorAll("input")];
+  const els = [...doc.querySelectorAll(".w"), ...extra];
+
+  let on = false, g = 0.5, gx = 0, bodies = [], grabbed = null, restoring = 0;
+  function start() {
+    const sx = window.scrollX, sy = window.scrollY;
+    bodies = els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, x: r.left + sx, y: r.top + sy, w: r.width, h: r.height, ox: r.left + sx, oy: r.top + sy, vx: (Math.random() - 0.5) * 0.6, vy: -Math.random() * 1.5, rot: 0, vr: 0 };
+    });
+    document.body.classList.add("loose");
+    on = true; $("grav").textContent = "Gravity: ON"; ["flip", "shake", "restore"].forEach((id) => ($(id).hidden = false));
+  }
+
+  function step() {
+    if (!on) return requestAnimationFrame(step);
+    const W = document.documentElement.clientWidth, top = window.scrollY + 50, bottom = window.scrollY + window.innerHeight - 2;
+    if (restoring > 0) {
+      restoring--;
+      for (const b of bodies) { b.x += (b.ox - b.x) * 0.12; b.y += (b.oy - b.y) * 0.12; b.rot *= 0.85; }
+      if (restoring === 0) {
+        on = false; document.body.classList.remove("loose");
+        bodies.forEach((b) => (b.el.style.transform = ""));
+        $("grav").textContent = "Gravity: off"; ["flip", "shake", "restore"].forEach((id) => ($(id).hidden = true)); g = 0.5; gx = 0;
+        return requestAnimationFrame(step);
+      }
+    } else {
+      for (const b of bodies) {
+        if (b === grabbed) continue;
+        b.vy += g; b.vx += gx; b.vx *= 0.995; b.vy *= 0.995;
+        b.x += b.vx; b.y += b.vy; b.rot += b.vr; b.vr *= 0.96;
+        // Words fall within the visible window, so the pile forms where you can see it.
+        if (b.y + b.h > bottom) { b.y = bottom - b.h; b.vy *= -0.25; b.vx *= 0.8; b.vr *= 0.7; b.rot *= 0.9; }
+        if (b.y < top) { b.y = top; b.vy *= -0.25; b.vx *= 0.8; }
+        if (b.x < 0) { b.x = 0; b.vx *= -0.4; }
+        if (b.x + b.w > W) { b.x = W - b.w; b.vx *= -0.4; }
+      }
+      // Push overlapping words apart along the shallower axis. A few passes make stable piles.
+      const sorted = bodies.slice().sort((a, b) => a.x - b.x);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 0; i < sorted.length; i++) {
+          const a = sorted[i];
+          for (let j = i + 1; j < sorted.length; j++) {
+            const b = sorted[j]; if (b.x > a.x + a.w) break;
+            const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            if (ox <= 0 || oy <= 0) continue;
+            const ka = a === grabbed ? 0 : b === grabbed ? 1 : 0.5, kb = 1 - ka;
+            if (oy < ox) {
+              const s = a.y < b.y ? -1 : 1; a.y += s * oy * ka; b.y -= s * oy * kb;
+              const avg = (a.vy + b.vy) / 2; a.vy = avg; b.vy = avg;
+              const f = (a.vx - b.vx) * 0.1; a.vx -= f; b.vx += f;
+              const tilt = ((a.x + a.w / 2) - (b.x + b.w / 2)) * 0.0004; a.vr += tilt; b.vr -= tilt;
+            } else {
+              const s = a.x < b.x ? -1 : 1; a.x += s * ox * ka; b.x -= s * ox * kb;
+              const avg = (a.vx + b.vx) / 2; a.vx = avg; b.vx = avg;
+            }
+          }
+        }
+      }
+      for (const b of bodies) { b.rot = Math.max(-0.5, Math.min(0.5, b.rot)); if (Math.abs(b.vy) < 0.3) b.rot *= 0.97; }
+    }
+    for (const b of bodies) b.el.style.transform = `translate(${b.x - b.ox}px, ${b.y - b.oy}px) rotate(${b.rot}rad)`;
+    requestAnimationFrame(step);
+  }
+
+  $("grav").onclick = () => { if (!on) start(); else { g = g ? 0 : 0.5; gx = 0; $("grav").textContent = g ? "Gravity: ON" : "Gravity: zero-g"; if (!g) bodies.forEach((b) => { b.vx += (Math.random() - 0.5) * 3; b.vy += (Math.random() - 0.5) * 3; b.vr += (Math.random() - 0.5) * 0.05; }); } };
+  $("flip").onclick = () => { g = -(g || 0.5); gx = 0; $("grav").textContent = g > 0 ? "Gravity: ON" : "Gravity: UP"; };
+  $("shake").onclick = () => bodies.forEach((b) => { b.vx += (Math.random() - 0.5) * 24; b.vy -= Math.random() * 18 * Math.sign(g || 1); b.vr += (Math.random() - 0.5) * 0.3; });
+  $("restore").onclick = () => { restoring = 70; grabbed = null; };
+
+  // Grab and throw words.
+  let last = null;
+  document.addEventListener("pointerdown", (e) => {
+    if (!on || restoring) return;
+    const el = e.target.closest(".w"); if (!el) return;
+    grabbed = bodies.find((b) => b.el === el); if (!grabbed) return;
+    e.preventDefault(); last = { x: e.pageX, y: e.pageY, gx: grabbed.x - e.pageX, gy: grabbed.y - e.pageY };
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!grabbed) return;
+    grabbed.vx = e.pageX - last.x; grabbed.vy = e.pageY - last.y; grabbed.x = e.pageX + last.gx; grabbed.y = e.pageY + last.gy;
+    last.x = e.pageX; last.y = e.pageY;
+  });
+  document.addEventListener("pointerup", () => { if (grabbed) grabbed.vr = grabbed.vx * 0.004; grabbed = null; });
+  $("ok").addEventListener("change", (e) => { if (e.target.checked && on) { e.target.checked = false; } });
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

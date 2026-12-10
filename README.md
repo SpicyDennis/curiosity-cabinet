@@ -50,6 +50,19 @@ You can also publish one from the repo's **Releases** page, or re-run the deploy
 
 ## Exhibits
 
+- **Turing Patterns** (`pages/reaction.html`) — Gray-Scott reaction-diffusion on the GPU; presets for coral, mitosis, mazes and more; paint chemical in with the mouse.
+- **Night Drive** (`pages/nightdrive.html`) — synthwave road with a striped sun and neon mountains; steer with arrows or mouse; a generated synth band plays along.
+- **A Map of Worlds** (`pages/julia.html`) — the Mandelbrot set beside the Julia set for whatever point you hover; zoom, pin, or walk the edge.
+- **Murmuration** (`pages/murmuration.html`) — thousands of 3D boids at dusk; the cursor (or an automatic falcon) scatters them.
+- **Powder Box** (`pages/powder.html`) — falling-sand sandbox: sand, water, wall, wood, fire, plant, oil, lava, seeds.
+- **Ride a Sunbeam** (`pages/lightspeed.html`) — travel outward from the Sun at light speed in real time (or faster), past every planet to Proxima Centauri.
+- **Wind Ink** (`pages/flowfield.html`) — particles tracing a Perlin-noise wind; stir a whirlpool with the cursor, save as PNG.
+- **Terms and Conditions** (`pages/gravity.html`) — a dull legal page whose words fall, pile up and can be thrown once you flip the gravity switch.
+- **Circles All the Way Down** (`pages/epicycles.html`) — draw a loop and a Fourier series of spinning circles redraws it.
+- **Stare** (`pages/stare.html`) — four illusions: spiral motion aftereffect, phantom colour afterimage, lilac chaser, Troxler fading.
+- **Harmonograph** (`pages/harmonograph.html`) — damped-pendulum drawings that glow as they draw; Listen plays the same ratios as a chord.
+- **Ripple Tank** (`pages/ripple.html`) — 2D wave simulation: drops, two-source interference, double slit, and drawable walls.
+- **Three Doors** (`pages/montyhall.html`) — the Monty Hall problem with 3 or 100 doors and a 2,000-game simulation chart.
 - **Do Not Press** (`pages/donotpress.html`) — a big red button; every press breaks the page a little more, with sound, until the end.
 - **Slingshot** (`pages/slingshot.html`) — gravity-assist game: pull back to launch a probe past planets (and a moving moon) into the portal, six levels.
 - **Orbit Sequencer** (`pages/orbits.html`) — generative music: beads on spinning rings play when they cross the top line; drift makes the rings phase apart.

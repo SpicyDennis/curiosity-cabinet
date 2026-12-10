@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ripple Tank · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #5ee7ff; background: #020812; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 520px; overflow: hidden; }
+    canvas#tank { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+    .title { position: absolute; left: 26px; bottom: 22px; pointer-events: none; text-shadow: 0 1px 10px #000; }
+    .title h1 { margin: 0; font-size: clamp(26px, 3.6vw, 40px); letter-spacing: -0.02em; font-weight: 300; }
+    .title .sub { font-size: 13px; color: #b9c8da; max-width: 460px; }
+    .tools { position: absolute; right: 18px; top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+    .tools .group { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+    .tools button {
+      background: rgba(10, 20, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .tools button:hover, .tools button.on { border-color: var(--accent); color: var(--accent); }
+    .tools label { font-size: 12px; color: #b9c8da; display: flex; gap: 6px; align-items: center; background: rgba(10, 20, 33, .72); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+    .tools input[type=range] { width: 100px; accent-color: var(--accent); }
+    .hint { position: absolute; right: 22px; bottom: 22px; color: #b9c8da; font-size: 12px; pointer-events: none; text-align: right; text-shadow: 0 1px 8px #000; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="tank"></canvas>
+    <div class="title"><h1>Ripple Tank</h1><div class="sub" id="sub"></div></div>
+    <div class="tools">
+      <div class="group" id="modes"></div>
+      <div class="group"><label>Wavelength <input id="freq" type="range" min="0" max="100" value="45"></label><button id="view">Show brightness</button><button id="calm">Calm</button></div>
+    </div>
+    <div class="hint" id="hint"></div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("tank"), ctx = cv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const MODES = {
+    Drops: { sub: "Every ripple is the same rule: each point of water is pulled toward its neighbours' height.", hint: "Click or drag to drop pebbles." },
+    "Two sources": { sub: "Where crests meet crests the water doubles. Where crests meet troughs it stays flat. Those calm stripes are interference.", hint: "Drag the two sources around." },
+    "Double slit": { sub: "Straight waves squeeze through two gaps and spread out again. This is the experiment that showed light is a wave.", hint: "Try Show brightness to see the fringes." },
+    Walls: { sub: "Draw a harbour, a maze or a lens. Waves bend around corners and bounce off everything.", hint: "Drag to draw walls · right-drag to erase · Shift-click to move the source." },
+  };
+  let mode = "Drops", GW = 0, GH = 0, a, b, c, wall, damp, energy, img, buf, off, octx, t = 0, bright = false;
+  let sources = [], dragging = null, drawing = 0;
+
+  function resize() {
+    const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    const cell = r.width * r.height > 1.4e6 ? 3 : 2.5;
+    GW = Math.round(r.width / cell); GH = Math.round(r.height / cell);
+    a = new Float32Array(GW * GH); b = new Float32Array(GW * GH); c = new Float32Array(GW * GH);
+    wall = new Uint8Array(GW * GH); energy = new Float32Array(GW * GH); damp = new Float32Array(GW * GH);
+    const edge = 24;
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const d = Math.min(x, y, GW - 1 - x, GH - 1 - y);
+      damp[y * GW + x] = d < edge ? 0.9 + 0.1 * (d / edge) ** 0.5 : 0.9995; // soak waves up at the edges
+    }
+    off = document.createElement("canvas"); off.width = GW; off.height = GH; octx = off.getContext("2d");
+    img = octx.createImageData(GW, GH); buf = new Uint32Array(img.data.buffer);
+    setMode(mode);
+  }
+
+  function setMode(m) {
+    mode = m; a.fill(0); b.fill(0); wall.fill(0); energy.fill(0); t = 0;
+    [...$("modes").children].forEach((el) => el.classList.toggle("on", el.textContent === m));
+    $("sub").textContent = MODES[m].sub; $("hint").textContent = MODES[m].hint;
+    sources = [];
+    if (m === "Two sources") sources = [{ x: GW * 0.42, y: GH * 0.5 }, { x: GW * 0.58, y: GH * 0.5 }];
+    if (m === "Double slit") {
+      const wx = Math.round(GW * 0.33), gap = Math.max(3, Math.round(GH * 0.025)), sep = Math.round(GH * 0.12);
+      for (let y = 0; y < GH; y++) {
+        const dy = Math.abs(y - GH / 2), open = Math.abs(dy - sep / 2) < gap / 2;
+        if (!open) for (let k = 0; k < 3; k++) wall[y * GW + wx + k] = 1;
+      }
+    }
+    if (m === "Walls") sources = [{ x: GW * 0.2, y: GH * 0.5 }];
+  }
+
+  const freq = () => 0.08 + ($("freq").value / 100) * 0.32;
+  function step() {
+    const c2 = 0.42, w = freq();
+    t++;
+    for (const s of sources) { const i = (s.y | 0) * GW + (s.x | 0); a[i] = Math.sin(t * w) * 2.2; }
+    if (mode === "Double slit") { const v = Math.sin(t * w) * 1.2; for (let y = 1; y < GH - 1; y++) a[y * GW + 26] = v; }
+    for (let y = 1; y < GH - 1; y++) {
+      const row = y * GW;
+      for (let x = 1; x < GW - 1; x++) {
+        const i = row + x;
+        if (wall[i]) { c[i] = 0; continue; }
+        const lap = a[i - 1] + a[i + 1] + a[i - GW] + a[i + GW] - 4 * a[i];
+        c[i] = (2 * a[i] - b[i] + c2 * lap) * damp[i];
+      }
+    }
+    const tmp = b; b = a; a = c; c = tmp;
+    if (bright) for (let i = 0; i < a.length; i++) energy[i] = energy[i] * 0.985 + a[i] * a[i] * 0.015;
+  }
+
+  function render() {
+    for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      if (wall[i]) { buf[i] = 0xffe8e0d8; continue; }
+      let r, g, bl;
+      if (bright) {
+        const e = Math.min(1, Math.sqrt(energy[i]) * 1.4);
+        r = e * e * 255; g = e * 230; bl = 40 + e * 215;
+      } else {
+        const v = a[i];
+        // light the surface from the top-left using the local slope, so it reads as water
+        const sx = x > 0 && x < GW - 1 ? a[i + 1] - a[i - 1] : 0, sy = y > 0 && y < GH - 1 ? a[i + GW] - a[i - GW] : 0;
+        const lit = Math.max(-1, Math.min(1, (-sx - sy) * 1.6));
+        const h = Math.max(-1, Math.min(1, v * 0.8));
+        r = 6 + Math.max(0, h) * 60 + Math.max(0, lit) * 200 - Math.min(0, h) * 20;
+        g = 30 + Math.max(0, h) * 150 + Math.max(0, lit) * 220 + h * 30;
+        bl = 70 + Math.max(0, h) * 150 + Math.max(0, lit) * 200 - Math.min(0, h) * 50;
+      }
+      buf[i] = 0xff000000 | (Math.min(255, Math.max(0, bl)) << 16) | (Math.min(255, Math.max(0, g)) << 8) | Math.min(255, Math.max(0, r));
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, cv.width, cv.height);
+    const sx = cv.width / GW, sy = cv.height / GH;
+    for (const s of sources) {
+      ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x * sx, s.y * sy, 9, 0, 7); ctx.stroke();
+      ctx.fillStyle = "#5ee7ff"; ctx.beginPath(); ctx.arc(s.x * sx, s.y * sy, 4, 0, 7); ctx.fill();
+    }
+  }
+
+  function drop(x, y, amp) {
+    const R = 4;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const xx = (x | 0) + dx, yy = (y | 0) + dy; if (xx < 1 || yy < 1 || xx >= GW - 1 || yy >= GH - 1) continue;
+      a[yy * GW + xx] += amp * Math.exp(-(dx * dx + dy * dy) / 5);
+    }
+  }
+  function paintWall(x, y, on) {
+    const R = on ? 2 : 5;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const xx = (x | 0) + dx, yy = (y | 0) + dy; if (xx < 0 || yy < 0 || xx >= GW || yy >= GH || dx * dx + dy * dy > R * R) continue;
+      const i = yy * GW + xx; wall[i] = on ? 1 : 0; a[i] = b[i] = 0;
+    }
+  }
+  const grid = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * GW, (e.clientY - r.top) / r.height * GH]; };
+  let lastDrop = 0;
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener("pointerdown", (e) => {
+    cv.setPointerCapture(e.pointerId);
+    const [x, y] = grid(e);
+    const near = sources.find((s) => Math.hypot(s.x - x, s.y - y) < 8);
+    if (near && (mode !== "Walls" || e.shiftKey)) { dragging = near; return; }
+    if (mode === "Walls" && e.shiftKey && sources[0]) { dragging = sources[0]; dragging.x = x; dragging.y = y; return; }
+    if (mode === "Walls") { drawing = e.button === 2 ? -1 : 1; paintWall(x, y, drawing > 0); return; }
+    drop(x, y, 6); lastDrop = performance.now(); drawing = 2;
+  });
+  cv.addEventListener("pointermove", (e) => {
+    const [x, y] = grid(e);
+    if (dragging) { dragging.x = Math.max(2, Math.min(GW - 3, x)); dragging.y = Math.max(2, Math.min(GH - 3, y)); return; }
+    if (drawing === 1 || drawing === -1) paintWall(x, y, drawing > 0);
+    if (drawing === 2 && performance.now() - lastDrop > 60) { drop(x, y, 3); lastDrop = performance.now(); }
+  });
+  cv.addEventListener("pointerup", () => { dragging = null; drawing = 0; });
+
+  $("modes").innerHTML = Object.keys(MODES).map((m) => `<button>${m}</button>`).join("");
+  $("modes").addEventListener("click", (e) => { if (MODES[e.target.textContent]) setMode(e.target.textContent); });
+  $("view").onclick = () => { bright = !bright; energy.fill(0); $("view").classList.toggle("on", bright); $("view").textContent = bright ? "Show waves" : "Show brightness"; };
+  $("calm").onclick = () => { a.fill(0); b.fill(0); energy.fill(0); };
+
+  let idle = 0;
+  function frame() {
+    if (mode === "Drops" && ++idle % 70 === 0 && Math.random() < 0.6) drop(4 + Math.random() * (GW - 8), 4 + Math.random() * (GH - 8), 4);
+    step(); step(); render();
+    requestAnimationFrame(frame);
+  }
+  let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
+  resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

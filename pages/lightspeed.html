@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ride a Sunbeam · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #ffe08a; background: #000; }
+    .stage { position: relative; height: calc(100vh - 49px); min-height: 560px; overflow: hidden; }
+    canvas#space { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .hud { position: absolute; left: 0; right: 0; top: 22px; text-align: center; pointer-events: none; }
+    .hud .clock { font-family: var(--mono); font-size: clamp(34px, 6vw, 68px); letter-spacing: -0.02em; font-weight: 300; text-shadow: 0 0 30px rgba(255, 224, 138, .35); }
+    .hud .dist { color: var(--muted); font-size: 14px; margin-top: 2px; }
+    .hud .dist b { color: var(--text); font-weight: 500; }
+    .next { position: absolute; right: 22px; top: 22px; text-align: right; font-size: 13px; color: var(--muted); pointer-events: none; }
+    .next b { display: block; color: var(--text); font-size: 17px; font-weight: 500; }
+    .title { position: absolute; left: 24px; top: 20px; pointer-events: none; background: rgba(0,0,0,.55); backdrop-filter: blur(8px); padding: 10px 14px; border-radius: 12px; }
+    .title h1 { margin: 0; font-size: 24px; font-weight: 300; }
+    .title .sub { font-size: 13px; color: var(--muted); max-width: 260px; }
+    .speeds { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+    .speeds button {
+      background: rgba(20, 24, 33, .72); backdrop-filter: blur(6px); color: var(--text);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .speeds button:hover, .speeds button.on { border-color: var(--accent); color: var(--accent); }
+    .toast { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity .6s; max-width: 560px; padding: 0 20px; }
+    .toast.show { opacity: 1; }
+    .toast h2 { margin: 0; font-size: clamp(28px, 4vw, 44px); font-weight: 300; }
+    .toast p { margin: 6px 0 0; color: #c9cfdc; }
+  </style>
+</head>
+<body>
+  <section class="stage">
+    <canvas id="space"></canvas>
+    <div class="title"><h1>Ride a Sunbeam</h1><div class="sub">Leave the Sun at the speed of light. Nothing is faster, and space is very big.</div></div>
+    <div class="hud"><div class="clock" id="clock">0 s</div><div class="dist" id="dist"></div></div>
+    <div class="next" id="next"></div>
+    <div class="toast" id="toast"><h2 id="tt"></h2><p id="tp"></p></div>
+    <div class="speeds" id="speeds"></div>
+  </section>
+
+<script>
+(() => {
+  const cv = document.getElementById("space"), ctx = cv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+  const C = 299792.458; // km per second
+  const AU = 149597870.7;
+  // distance from the Sun in km, display radius, colour, note shown on arrival
+  const STOPS = [
+    ["Mercury", 57.9e6, 7, "#b7aa9c", "Sunlight here is seven times stronger than on Earth."],
+    ["Venus", 108.2e6, 12, "#e8c98a", "Wrapped in cloud. Hotter than Mercury despite being further out."],
+    ["Earth", 149.6e6, 13, "#4f8fe0", "8 minutes 19 seconds. Every sunrise you've seen was this old."],
+    ["Mars", 227.9e6, 9, "#d0603c", "A signal to a Mars rover takes up to 22 minutes from Earth."],
+    ["The asteroid belt", 2.7 * AU, 0, "#888", "Mostly empty. Probes cross it without dodging anything."],
+    ["Jupiter", 778.5e6, 40, "#d8b38a", "Bigger than all the other planets put together."],
+    ["Saturn", 1432e6, 34, "#e3cf98", "Its rings are wider than the distance from Earth to the Moon."],
+    ["Uranus", 2867e6, 22, "#9fe0e8", "Rolls around the Sun on its side."],
+    ["Neptune", 4515e6, 21, "#4a6be0", "Over four hours of light. Discovered by maths before it was seen."],
+    ["Pluto (average)", 39.5 * AU, 5, "#cbb59c", "Sunlight here is about 1,500 times dimmer than at Earth."],
+    ["The heliopause", 121 * AU, 0, "#888", "The Sun's wind gives way to interstellar space."],
+    ["Voyager 1", C * 86400, 3, "#ddd", "Launched in 1977. About one light-day out by late 2026."],
+    ["The Oort cloud begins", 2000 * AU, 0, "#888", "A shell of icy comets, maybe trillions of them."],
+    ["Proxima Centauri", 4.2465 * 63241.077 * AU, 26, "#ff8a5c", "The nearest other star. 4 years and 3 months of light."],
+  ];
+  const SPEEDS = [[1, "Real time"], [60, "1 min / s"], [3600, "1 hour / s"], [86400, "1 day / s"], [86400 * 30, "1 month / s"]];
+  let speed = 1, sec = 0, W = 0, H = 0, dpr = 1, last = performance.now(), toastUntil = 0, nextIdx = 0;
+  let stars = [];
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.width = Math.round(cv.clientWidth * dpr); H = cv.height = Math.round(cv.clientHeight * dpr);
+    stars = Array.from({ length: 500 }, () => ({ x: Math.random() * W, y: Math.random() * H, z: Math.random() ** 2, t: Math.random() * 6 }));
+  }
+
+  function fmtTime(s) {
+    if (s < 60) return `${s.toFixed(1)} s`;
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = Math.floor(s % 60);
+    if (s < 3600) return `${m} min ${String(ss).padStart(2, "0")} s`;
+    if (s < 86400) return `${h} h ${String(m).padStart(2, "0")} min`;
+    if (s < 86400 * 365.25) return `${d} d ${String(h).padStart(2, "0")} h`;
+    const y = s / (86400 * 365.25); return `${y.toFixed(2)} years`;
+  }
+  function fmtKm(km) {
+    if (km < 1e6) return `${Math.round(km).toLocaleString()} km`;
+    if (km < 1e9) return `${(km / 1e6).toFixed(1)} million km`;
+    if (km < 1e12) return `${(km / 1e9).toFixed(2)} billion km`;
+    return `${(km / 1e12).toFixed(2)} trillion km`;
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    sec += dt * speed;
+    const km = sec * C, au = km / AU;
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+
+    // The Sun behind us shrinks with distance (angular size ~ 1/d).
+    const sunR = Math.max(1.5 * dpr, H * 0.42 * (696340 / (696340 + km)));
+    const sx = Math.max(-sunR * 0.3, 40 * dpr - sunR), sy = H * 0.5, gr = sunR * 1.9 + 30 * dpr, glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, gr);
+    glow.addColorStop(0, "rgba(255,252,235,1)"); glow.addColorStop(sunR / gr, "rgba(255,226,150,.95)"); glow.addColorStop(Math.min(0.99, sunR / gr + 0.08), "rgba(255,190,100,.25)"); glow.addColorStop(1, "rgba(255,170,80,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(sx, sy, gr, 0, 7); ctx.fill();
+
+    // Stars barely move; at light speed the solar system still feels still. Streak them a little at high warp.
+    const warp = Math.sqrt(Math.log10(speed + 1)) * 1.1;
+    for (const s of stars) {
+      s.x -= (0.02 + s.z * 0.25) * warp * warp * dpr; if (s.x < -20) s.x += W + 40;
+      const a = 0.35 + s.z * 0.6 + Math.sin(now * 0.002 + s.t) * 0.1, len = s.z * warp * warp * 2 * dpr;
+      ctx.strokeStyle = `rgba(220,230,255,${a})`; ctx.lineWidth = (0.6 + s.z * 1.3) * dpr;
+      ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x + len + 0.5, s.y); ctx.stroke();
+    }
+
+    // Landmarks scroll past the photon at a pace tied to the chosen speed, so they always pass in a few seconds.
+    // Landmarks sit on a log scale ahead of the photon, so they stay spread out at any speed.
+    const photonX = W * 0.3, perDecade = W * 0.55, here = Math.log10(Math.max(km, 3e6));
+    for (const [name, d, r, col] of STOPS) {
+      const x = photonX + (Math.log10(d) - here) * perDecade;
+      if (x < -200 * dpr || x > W + 200 * dpr) continue;
+      if (r) {
+        const R = r * dpr, y = H * 0.5 + (name.length % 2 ? -1 : 1) * 70 * dpr;
+        const g = ctx.createRadialGradient(x - R * 0.4, y - R * 0.4, R * 0.1, x, y, R);
+        g.addColorStop(0, "#fff"); g.addColorStop(0.15, col); g.addColorStop(1, "#000");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+        if (name === "Saturn") { ctx.strokeStyle = "rgba(230,210,160,.7)"; ctx.lineWidth = 3 * dpr; ctx.beginPath(); ctx.ellipse(x, y, R * 2.1, R * 0.5, -0.3, 0, 7); ctx.stroke(); }
+        ctx.fillStyle = "rgba(230,235,245,.8)"; ctx.font = `${12 * dpr}px Segoe UI, sans-serif`; ctx.textAlign = "center";
+        ctx.fillText(name, x, y + (y < H / 2 ? -R - 10 * dpr : R + 18 * dpr));
+      } else {
+        ctx.strokeStyle = "rgba(200,210,230,.25)"; ctx.setLineDash([4 * dpr, 6 * dpr]); ctx.lineWidth = dpr;
+        ctx.beginPath(); ctx.moveTo(x, H * 0.18); ctx.lineTo(x, H * 0.78); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(200,210,230,.6)"; ctx.font = `${12 * dpr}px Segoe UI, sans-serif`; ctx.textAlign = "center"; ctx.fillText(name, x, H * 0.17);
+      }
+    }
+
+    // The photon itself
+    const pg = ctx.createRadialGradient(photonX, H / 2, 0, photonX, H / 2, 26 * dpr);
+    pg.addColorStop(0, "rgba(255,255,255,1)"); pg.addColorStop(0.2, "rgba(255,240,180,.8)"); pg.addColorStop(1, "rgba(255,200,100,0)");
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(photonX, H / 2, 26 * dpr, 0, 7); ctx.fill();
+    const tail = ctx.createLinearGradient(photonX - 160 * dpr, 0, photonX, 0);
+    tail.addColorStop(0, "rgba(255,230,160,0)"); tail.addColorStop(1, "rgba(255,240,200,.7)");
+    ctx.strokeStyle = tail; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(photonX - 160 * dpr, H / 2); ctx.lineTo(photonX, H / 2); ctx.stroke();
+
+    // A log-scale strip of the whole journey along the bottom
+    const y0 = H - 40 * dpr, xL = 30 * dpr, xR = W - 30 * dpr, lmin = Math.log10(0.2 * AU), lmax = Math.log10(STOPS[STOPS.length - 1][1]);
+    const sxOf = (k) => xL + (Math.log10(Math.max(k, 0.2 * AU)) - lmin) / (lmax - lmin) * (xR - xL);
+    ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(xL, y0); ctx.lineTo(xR, y0); ctx.stroke();
+    ctx.font = `${10 * dpr}px Segoe UI, sans-serif`; ctx.textAlign = "center";
+    STOPS.forEach(([n, d, , col], i) => {
+      const x = sxOf(d), passed = km >= d;
+      ctx.fillStyle = passed ? col : "rgba(255,255,255,.3)"; ctx.beginPath(); ctx.arc(x, y0, 3 * dpr, 0, 7); ctx.fill();
+      if (i % 2 === 0 || W > 1500 * dpr) { ctx.fillStyle = "rgba(200,210,230,.5)"; ctx.fillText(n.replace(/ \(.*\)/, "").replace("The ", ""), x, y0 + (i % 2 ? -10 : 16) * dpr); }
+    });
+    const mx = sxOf(km);
+    ctx.fillStyle = "#ffe08a"; ctx.beginPath(); ctx.moveTo(mx, y0 - 6 * dpr); ctx.lineTo(mx - 5 * dpr, y0 - 14 * dpr); ctx.lineTo(mx + 5 * dpr, y0 - 14 * dpr); ctx.fill();
+
+    // Words
+    $("clock").textContent = fmtTime(sec);
+    $("dist").innerHTML = `<b>${fmtKm(km)}</b> from the Sun · ${au < 100 ? au.toFixed(3) : au.toFixed(0)} AU`;
+    while (nextIdx < STOPS.length && km >= STOPS[nextIdx][1]) {
+      const [n, , , , note] = STOPS[nextIdx];
+      $("tt").textContent = n; $("tp").textContent = note; $("toast").classList.add("show"); toastUntil = now + 4200;
+      nextIdx++;
+    }
+    if (now > toastUntil) $("toast").classList.remove("show");
+    if (nextIdx < STOPS.length) {
+      const [n, d] = STOPS[nextIdx]; const left = d / C - sec;
+      $("next").innerHTML = `next<b>${n}</b>in ${fmtTime(left)} of light-time<br>${speed > 1 ? `≈ ${fmtTime(left / speed)} at this speed` : ""}`;
+    } else $("next").innerHTML = `<b>You made it.</b>Light from here takes 4.25 years<br>to reach home.`;
+    requestAnimationFrame(frame);
+  }
+
+  $("speeds").innerHTML = SPEEDS.map(([v, n]) => `<button data-v="${v}" class="${v === 1 ? "on" : ""}">${n}</button>`).join("") + `<button id="restart">Restart</button>`;
+  $("speeds").addEventListener("click", (e) => {
+    if (e.target.id === "restart") { sec = 0; nextIdx = 0; return; }
+    const v = +e.target.dataset.v; if (!v) return; speed = v;
+    [...$("speeds").children].forEach((b) => b.classList.toggle("on", b === e.target));
+  });
+  window.addEventListener("resize", resize);
+  resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
