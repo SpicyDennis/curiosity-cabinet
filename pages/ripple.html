@@ -33,6 +33,7 @@
     <div class="title"><h1>Ripple Tank</h1><div class="sub" id="sub"></div></div>
     <div class="tools">
       <div class="group" id="modes"></div>
+      <div class="group" id="toolbar"></div>
       <div class="group"><label>Wavelength <input id="freq" type="range" min="0" max="100" value="45"></label><button id="view">Show brightness</button><button id="calm">Calm</button></div>
     </div>
     <div class="hint" id="hint"></div>
@@ -43,13 +44,21 @@
   const cv = document.getElementById("tank"), ctx = cv.getContext("2d");
   const $ = (id) => document.getElementById(id);
   const MODES = {
-    Drops: { sub: "Every ripple is the same rule: each point of water is pulled toward its neighbours' height.", hint: "Click or drag to drop pebbles." },
-    "Two sources": { sub: "Where crests meet crests the water doubles. Where crests meet troughs it stays flat. Those calm stripes are interference.", hint: "Drag the two sources around." },
-    "Double slit": { sub: "Straight waves squeeze through two gaps and spread out again. This is the experiment that showed light is a wave.", hint: "Try Show brightness to see the fringes." },
-    Walls: { sub: "Draw a harbour, a maze or a lens. Waves bend around corners and bounce off everything.", hint: "Drag to draw walls · right-drag to erase · Shift-click to move the source." },
+    Drops: { sub: "Every ripple is the same rule: each point of water is pulled toward its neighbours' height.", tool: "Pebbles" },
+    "Two sources": { sub: "Where crests meet crests the water doubles. Where crests meet troughs it stays flat. Those calm stripes are interference.", tool: "Sources" },
+    "Double slit": { sub: "Straight waves squeeze through two gaps and spread out again. This is the experiment that showed light is a wave.", tool: "Lines" },
+    Walls: { sub: "Draw a harbour, a maze or a lens. Waves bend around corners and bounce off everything.", tool: "Lines" },
   };
-  let mode = "Drops", GW = 0, GH = 0, a, b, c, wall, damp, energy, img, buf, off, octx, t = 0, bright = false;
-  let sources = [], dragging = null, drawing = 0;
+  // What a click does. Dragging an existing source works with every tool but Erase; right-click removes a source.
+  const TOOLS = {
+    Pebbles: "Click or drag to drop pebbles · drag a source to move it.",
+    Sources: "Click to add a source (as many as you like) · drag to move · right-click to remove.",
+    Lines: "Drag to draw a straight wall · hold Shift to snap the angle · right-drag erases along a line.",
+    Freehand: "Drag to paint walls · right-drag to erase.",
+    Erase: "Drag to erase walls · click a source to remove it.",
+  };
+  let mode = "Drops", tool = "Pebbles", GW = 0, GH = 0, a, b, c, wall, damp, energy, img, buf, off, octx, t = 0, bright = false;
+  let sources = [], dragging = null, drawing = 0, line = null;
   // Everything the Settings drawer can change.
   const K = { speed: 0.42, keep: 0.9995, absorb: true, steps: 2, amp: 2.2, pebble: 4, splash: 6, rain: 0.6, gap: 0.025, sep: 0.12, look: "Water", gain: 1 };
 
@@ -76,8 +85,8 @@
   function setMode(m) {
     mode = m; a.fill(0); b.fill(0); wall.fill(0); energy.fill(0); t = 0;
     [...$("modes").children].forEach((el) => el.classList.toggle("on", el.textContent === m));
-    $("sub").textContent = MODES[m].sub; $("hint").textContent = MODES[m].hint;
-    sources = [];
+    $("sub").textContent = MODES[m].sub; setTool(MODES[m].tool);
+    sources = []; line = null;
     if (m === "Two sources") sources = [{ x: GW * 0.42, y: GH * 0.5 }, { x: GW * 0.58, y: GH * 0.5 }];
     if (m === "Double slit") {
       const wx = Math.round(GW * 0.33), gap = Math.max(2, Math.round(GH * K.gap)), sep = Math.round(GH * K.sep);
@@ -87,6 +96,11 @@
       }
     }
     if (m === "Walls") sources = [{ x: GW * 0.2, y: GH * 0.5 }];
+  }
+  function setTool(tl) {
+    tool = tl;
+    [...$("toolbar").children].forEach((el) => el.classList.toggle("on", el.textContent === tl));
+    $("hint").textContent = TOOLS[tl];
   }
 
   const freq = () => 0.08 + ($("freq").value / 100) * 0.32;
@@ -125,9 +139,11 @@
         if (K.look === "Ink") { r = g = bl = 236 - Math.abs(h) * 120 - Math.max(0, lit) * 90; }
         else if (K.look === "Heat") { r = 128 + h * 127; g = 40 + (1 - Math.abs(h)) * 60 + Math.max(0, lit) * 120; bl = 128 - h * 127; }
         else if (K.look === "Contours") { const band = Math.abs(Math.sin(v * 9 * K.gain)); r = 20 + band * 40; g = 30 + band * 200; bl = 60 + band * 170; }
-        else r = 6 + Math.max(0, h) * 60 + Math.max(0, lit) * 200 - Math.min(0, h) * 20;
-        g = 30 + Math.max(0, h) * 150 + Math.max(0, lit) * 220 + h * 30;
-        bl = 70 + Math.max(0, h) * 150 + Math.max(0, lit) * 200 - Math.min(0, h) * 50;
+        else {
+          r = 6 + Math.max(0, h) * 60 + Math.max(0, lit) * 200 - Math.min(0, h) * 20;
+          g = 30 + Math.max(0, h) * 150 + Math.max(0, lit) * 220 + h * 30;
+          bl = 70 + Math.max(0, h) * 150 + Math.max(0, lit) * 200 - Math.min(0, h) * 50;
+        }
       }
       buf[i] = 0xff000000 | (Math.min(255, Math.max(0, bl)) << 16) | (Math.min(255, Math.max(0, g)) << 8) | Math.min(255, Math.max(0, r));
     }
@@ -137,6 +153,11 @@
     for (const s of sources) {
       ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x * sx, s.y * sy, 9, 0, 7); ctx.stroke();
       ctx.fillStyle = "#5ee7ff"; ctx.beginPath(); ctx.arc(s.x * sx, s.y * sy, 4, 0, 7); ctx.fill();
+    }
+    if (line) { // preview of the straight wall being drawn
+      ctx.save(); ctx.lineCap = "round"; ctx.setLineDash(line.erase ? [6, 6] : []);
+      ctx.strokeStyle = line.erase ? "rgba(255,120,120,.9)" : "rgba(232,224,216,.9)"; ctx.lineWidth = Math.max(3, 4 * sx);
+      ctx.beginPath(); ctx.moveTo(line.x0 * sx, line.y0 * sy); ctx.lineTo(line.x1 * sx, line.y1 * sy); ctx.stroke(); ctx.restore();
     }
   }
 
@@ -154,26 +175,45 @@
       const i = yy * GW + xx; wall[i] = on ? 1 : 0; a[i] = b[i] = 0;
     }
   }
+  function paintLine(x0, y0, x1, y1, on) {
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+    for (let k = 0; k <= n; k++) paintWall(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, on);
+  }
+  function snap(x0, y0, x, y) { // Shift: lock the line to the nearest 15°
+    const ang = Math.round(Math.atan2(y - y0, x - x0) / (Math.PI / 12)) * (Math.PI / 12), len = Math.hypot(x - x0, y - y0);
+    return [x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len];
+  }
+  const clampX = (x) => Math.max(2, Math.min(GW - 3, x)), clampY = (y) => Math.max(2, Math.min(GH - 3, y));
   const grid = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * GW, (e.clientY - r.top) / r.height * GH]; };
-  let lastDrop = 0;
+  let lastDrop = 0, lastPaint = null;
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
   cv.addEventListener("pointerdown", (e) => {
     cv.setPointerCapture(e.pointerId);
-    const [x, y] = grid(e);
-    const near = sources.find((s) => Math.hypot(s.x - x, s.y - y) < 8);
-    if (near && (mode !== "Walls" || e.shiftKey)) { dragging = near; return; }
-    if (mode === "Walls" && e.shiftKey && sources[0]) { dragging = sources[0]; dragging.x = x; dragging.y = y; return; }
-    if (mode === "Walls") { drawing = e.button === 2 ? -1 : 1; paintWall(x, y, drawing > 0); return; }
+    const [x, y] = grid(e), right = e.button === 2;
+    const near = sources.reduce((best, s) => { const d = Math.hypot(s.x - x, s.y - y); return d < 8 && (!best || d < best.d) ? { s, d } : best; }, null)?.s;
+    if (near && (right || tool === "Erase")) { sources.splice(sources.indexOf(near), 1); return; }
+    if (near) { dragging = near; return; }
+    if (tool === "Sources") { if (!right) { dragging = { x: clampX(x), y: clampY(y) }; sources.push(dragging); } return; }
+    if (tool === "Lines") { line = { x0: x, y0: y, x1: x, y1: y, erase: right }; return; }
+    if (tool === "Freehand" || tool === "Erase") { drawing = tool === "Erase" || right ? -1 : 1; lastPaint = [x, y]; paintWall(x, y, drawing > 0); return; }
     drop(x, y, 6); lastDrop = performance.now(); drawing = 2;
   });
   cv.addEventListener("pointermove", (e) => {
     const [x, y] = grid(e);
-    if (dragging) { dragging.x = Math.max(2, Math.min(GW - 3, x)); dragging.y = Math.max(2, Math.min(GH - 3, y)); return; }
-    if (drawing === 1 || drawing === -1) paintWall(x, y, drawing > 0);
+    if (dragging) { dragging.x = clampX(x); dragging.y = clampY(y); return; }
+    if (line) { [line.x1, line.y1] = e.shiftKey ? snap(line.x0, line.y0, x, y) : [x, y]; return; }
+    if (drawing === 1 || drawing === -1) { paintLine(lastPaint[0], lastPaint[1], x, y, drawing > 0); lastPaint = [x, y]; }
     if (drawing === 2 && performance.now() - lastDrop > 60) { drop(x, y, 3); lastDrop = performance.now(); }
   });
-  cv.addEventListener("pointerup", () => { dragging = null; drawing = 0; });
+  const end = () => {
+    if (line) paintLine(line.x0, line.y0, line.x1, line.y1, !line.erase);
+    dragging = null; drawing = 0; line = null;
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", () => { line = null; end(); });
 
+  $("toolbar").innerHTML = Object.keys(TOOLS).map((tl) => `<button>${tl}</button>`).join("");
+  $("toolbar").addEventListener("click", (e) => { if (TOOLS[e.target.textContent]) setTool(e.target.textContent); });
   $("modes").innerHTML = Object.keys(MODES).map((m) => `<button>${m}</button>`).join("");
   $("modes").addEventListener("click", (e) => { if (MODES[e.target.textContent]) setMode(e.target.textContent); });
   $("view").onclick = () => { bright = !bright; energy.fill(0); $("view").classList.toggle("on", bright); $("view").textContent = bright ? "Show waves" : "Show brightness"; };
