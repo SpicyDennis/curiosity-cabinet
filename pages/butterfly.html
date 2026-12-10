@@ -73,7 +73,8 @@
       transition: opacity 1s ease;
     }
 
-    article { max-width: 720px; margin: 0 auto; padding: 56px 24px 24px; font-size: 17px; }
+    article { max-width: 720px; margin: 0 auto; padding: 28px 24px 48px; font-size: 15px; text-align: center; }
+    article p { color: var(--muted) !important; }
     article h2 { font-size: 26px; margin: 48px 0 8px; letter-spacing: -0.01em; }
     article h2:first-child { margin-top: 0; }
     article p { color: #c9cfdc; }
@@ -101,20 +102,18 @@
 
     <div class="overlay-title">
       <h1>The Butterfly<br>Machine</h1>
-      <p>Hundreds of pendulums, one starting point — almost.</p>
     </div>
 
     <div class="hud">
-      <div class="phase" id="phase"><span class="dot"></span>Moving as one</div>
+      <div class="phase" id="phase"><span class="dot"></span>Together</div>
       <div class="row"><span class="label">Time</span><span class="val" id="t">0.00 s</span></div>
       <div class="row"><span class="label">Starting gap</span><span class="val" id="gap0">—</span></div>
       <div class="row"><span class="label">Spread now</span><span class="val" id="spread">—</span></div>
       <div class="row"><span class="label">Grown by</span><span class="val" id="growth">—</span></div>
-      <canvas id="chart"></canvas>
-      <div class="row"><span class="label" style="font-size:11px">log₁₀ spread over time — a straight climb means exponential growth</span></div>
+      <canvas id="chart" title="log₁₀ spread"></canvas>
     </div>
 
-    <div class="hint" id="hint">click anywhere to drop them from a new angle</div>
+    <div class="hint" id="hint">click to drop</div>
 
     <div class="controls">
       <label>Pendulums <input type="range" id="count" min="2" max="1000" value="500"><output id="countOut">500</output></label>
@@ -128,64 +127,8 @@
   </section>
 
   <article>
-    <h2>What you're looking at</h2>
-    <p>
-      Every coloured line is a <em>double pendulum</em>: one rod swinging from a pivot, with a second rod
-      hinged to its end. They are all released at the same moment, from the same height, in the same
-      gravity. The only difference between them is the angle they start at — each one is nudged by a
-      fraction of a billionth of a radian from its neighbour. That's far thinner than an atom would look
-      from across a room.
-    </p>
-    <p>
-      For a few seconds they move as a single white pendulum. Then a faint shimmer of colour appears at
-      the tip. Then, all at once, the bundle tears apart into a rainbow, and after that no two of them ever
-      agree again.
-    </p>
-
-    <p class="pull">Nothing here is random. Every pendulum follows the exact same equations. The chaos is already
-      inside the rules.</p>
-
-    <h2>Why it happens</h2>
-    <p>
-      A single pendulum is tame: start it slightly differently and it ends slightly differently, forever.
-      Add a second joint and the system becomes <em>chaotic</em> — small differences don't stay small,
-      they <strong>multiply</strong>. Every fraction of a second, the gap between two neighbouring
-      pendulums grows by a roughly fixed factor. Doubling, then doubling again, an error of
-      10⁻⁹ only needs about thirty doublings to become the size of the whole swing.
-    </p>
-    <p>
-      That's what the little chart in the corner shows. It plots the spread of the tips on a
-      logarithmic scale. In the "moving as one" phase you'll see a fairly straight line climbing upward —
-      that's exponential growth, the signature of chaos. Its steepness is called the
-      <em>Lyapunov exponent</em>. When the line flattens out at the top, the spread can't grow any
-      more: the pendulums are as far apart as pendulums can be.
-    </p>
-
-    <h2>Try this</h2>
-    <div class="facts">
-      <div class="fact"><b>10⁻¹⁵</b><span>Set the gap to the smallest value. Chaos arrives later — but only a few seconds later.</span></div>
-      <div class="fact"><b>Low drop</b><span>Click just below the pivot. Small swings are nearly regular, and the bundle may stay together for a long time.</span></div>
-      <div class="fact"><b>High drop</b><span>Click above the pivot. Big energetic flips break the bundle apart almost immediately.</span></div>
-    </div>
-
-    <h2>The butterfly</h2>
-    <p>
-      In 1961 the meteorologist Edward Lorenz restarted a weather simulation from a printout, typing in
-      <code>0.506</code> instead of the stored <code>0.506127</code>. The forecast it produced drifted
-      from the original, then bore no resemblance to it at all. He later asked whether the flap of a
-      butterfly's wings in Brazil could set off a tornado in Texas, and the name stuck.
-    </p>
-    <p>
-      This is why weather forecasts go fuzzy after about ten days no matter how big the computer gets.
-      The rules are known; it's the starting point that can never be measured precisely enough.
-      Each pendulum above is a forecast, and the rainbow is how far they disagree.
-    </p>
+    <p>Each pendulum starts 10⁻⁹ rad from the next. Same equations, no randomness.</p>
   </article>
-
-  <footer class="site-foot">
-    Simulated with a 4th-order Runge–Kutta integrator at 2 ms steps, equal masses and rod lengths, no friction.
-    Because floating-point arithmetic has its own tiny rounding errors, even the simulation itself is a butterfly.
-  </footer>
 
 <script>
 (() => {
@@ -343,10 +286,10 @@
   }
 
   const PHASES = [
-    ["Moving as one", "#e8ebf2"],
-    ["Hairline cracks", "#ffd166"],
-    ["Tearing apart", "#ff9b5c"],
-    ["Full chaos", "#ff6b9d"],
+    ["Together", "#e8ebf2"],
+    ["Drifting", "#ffd166"],
+    ["Splitting", "#ff9b5c"],
+    ["Chaos", "#ff6b9d"],
   ];
   function updateHud(spread) {
     ui.t.textContent = t.toFixed(2) + " s";

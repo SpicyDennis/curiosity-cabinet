@@ -7,8 +7,7 @@ window.PAGES = [
   {
     slug: "butterfly",
     title: "The Butterfly Machine",
-    blurb:
-      "500 double pendulums released from almost exactly the same spot — a billionth of a radian apart. Watch order dissolve into chaos.",
+    blurb: "500 double pendulums, a billionth of a radian apart.",
     tags: ["physics", "chaos", "interactive"],
     added: "2026-12-10",
     accent: "#ff6b9d",

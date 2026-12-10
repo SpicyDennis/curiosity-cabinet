@@ -12,14 +12,14 @@
     let nav = "";
     if (idx >= 0 && pages.length > 1) {
       const next = pages[(idx + 1) % pages.length];
-      nav = `<a class="nav" href="${next.slug}.html">Next: ${next.title} →</a>`;
+      nav = `<a class="nav" href="${next.slug}.html">Next</a>`;
     }
     const randomBtn = pages.length > 1 && !inPages
-      ? `<a class="nav" href="#" id="random-page">Surprise me ⤳</a>` : "";
+      ? `<a class="nav" href="#" id="random-page">Random</a>` : "";
     el.innerHTML = `
       <a class="brand" href="${root}index.html"><span class="dot"></span>Curiosity Cabinet</a>
       <span class="spacer"></span>${randomBtn}${nav}
-      ${inPages ? `<a class="nav" href="${root}index.html">All pages</a>` : ""}`;
+      ${inPages ? `<a class="nav" href="${root}index.html">All</a>` : ""}`;
     document.body.prepend(el);
 
     // Release badge: version.js is rewritten by the release workflow on each deploy.
@@ -76,13 +76,7 @@
           <div class="meta">${(p.tags || []).map((t) => `<span class="tag">#${t}</span>`).join("")}
             <span class="date">${p.added || ""}</span></div>
         </a>`).join("") +
-        (shown.length ? "" : `<div class="empty">Nothing matches. Yet.</div>`) +
-        (q || activeTag ? "" : `
-        <div class="card placeholder">
-          <div>Next exhibit goes here.<br><small>Copy <code>pages/_template.html</code>, add it to <code>assets/pages.js</code>.</small></div>
-        </div>`);
-      document.getElementById("count").textContent =
-        `${pages.length} exhibit${pages.length === 1 ? "" : "s"}`;
+        (shown.length ? "" : `<div class="empty">No matches</div>`);
     }
     render();
   }
