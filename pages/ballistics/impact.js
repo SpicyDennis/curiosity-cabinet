@@ -18,6 +18,60 @@ window.BAL = window.BAL || {};
   const F_PATH = 1, F_CHAR = 2, F_SPALL = 4, F_CRACK = 8, F_BURN = 16, F_BRUISE = 32, F_MELT = 64, F_BLAST = 128;
   const K = { DEBRIS: 1, FRAG: 2, SPALL: 3, FIRE: 4, SMOKE: 5, JET: 6, PELLET: 7, SPARK: 8, ERA: 9, EJECTA: 10, PLASMA: 11 };
   B.PK = K;
+  // Stress a target face puts on a projectile nose (Pa), before the ½ρv² ram term: roughly its dynamic
+  // indentation resistance. Ceramics and face-hardened steel are far harder than their RHA rating suggests,
+  // which is why they shatter steel cores.
+  const SIG_BY_KEY = { rha: 2.6e9, hhs: 3.8e9, mild: 1.6e9, kc: 3.6e9, cast: 1.8e9, alu: 0.9e9, ti: 2.1e9, cer: 7e9, b4c: 8e9, du: 3e9,
+    nera: 1.2e9, era: 0.3e9, kev: 0.25e9, uhmw: 0.2e9, conc: 0.25e9, rconc: 0.35e9, brick: 0.15e9, rock: 0.6e9, glass: 1.2e9, ice: 0.03e9, bone: 0.15e9, engine: 1.4e9, water: 0 };
+  const SIG = new Float32Array(NM);
+  MAT.forEach((m, i) => { SIG[i] = m.key in SIG_BY_KEY ? SIG_BY_KEY[m.key] : m.soft ? 1e6 : 2.4e9 * m.te; });
+  // What the projectile itself is made of.
+  //  Y: flow stress (ductile noses flatten above it)   K: stress that shatters a hard, brittle core
+  //  dmax: how far a ductile nose can spread (× calibre)   splat: most of the mass a soft nose can lose as spray
+  //  jk: jacket share of the mass   dc: core diameter / bullet diameter   erode: mass lost per calibre of hard target
+  //  cp, melt, boil, Lv: heat capacity (J/kg/K), melting and boiling points (K), heat of vaporisation (J/kg)
+  const PROJ = {
+    lead: { name: "lead", col: "#9aa0a8", Y: 0.06e9, dmax: 2.6, splat: 0.7, cp: 130, melt: 600, boil: 2022, Lv: 8.6e5 },
+    jlead: { name: "jacketed lead", col: "#c8874a", Y: 0.4e9, dmax: 2.1, splat: 0.55, jk: 0.12, dc: 0.9, peel: 2.5e9, cp: 135, melt: 600, boil: 2022, Lv: 8.6e5 },
+    rifle: { name: "jacketed lead", col: "#c8874a", Y: 0.7e9, dmax: 2.0, splat: 0.6, jk: 0.2, dc: 0.88, peel: 2.5e9, cp: 140, melt: 600, boil: 2022, Lv: 8.6e5 },
+    rifles: { name: "steel-insert ball", col: "#c8874a", Y: 0.9e9, dmax: 1.6, splat: 0.45, jk: 0.25, dc: 0.85, peel: 2.5e9, cp: 250, melt: 600, boil: 2022, Lv: 2e6 },
+    steel: { name: "hardened steel core", col: "#55595f", K: 6.0e9, jk: 0.4, dc: 0.75, peel: 1.5e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
+    capped: { name: "capped steel AP shell", col: "#5d6258", K: 7.5e9, jk: 0.08, dc: 1, peel: 2e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
+    wc: { name: "tungsten-carbide core", col: "#4a4a55", K: 9e9, jk: 0.35, dc: 0.7, peel: 1.5e9, erode: 0.01, cp: 200, melt: 3100, boil: 6000, Lv: 4.4e6 },
+    du: { name: "depleted-uranium core", col: "#6d7450", jk: 0.25, dc: 0.8, peel: 1.5e9, erode: 0.035, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6 },
+    wrod: { name: "tungsten-alloy rod", col: "#8d9690", rod: 1, head: 1.7, cp: 134, melt: 3700, boil: 5800, Lv: 4.4e6 },
+    durod: { name: "depleted-uranium rod", col: "#7d8460", rod: 1, head: 1.15, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6 },
+    shell: { name: "steel shell body", col: "#7d8460", Y: 1.2e9, K: 5.5e9, dmax: 1.25, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
+    steelsph: { name: "steel ball", col: "#9a9aa2", Y: 1.2e9, dmax: 1.35, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
+    ironsph: { name: "cast-iron ball", col: "#77777f", K: 2.5e9, cp: 460, melt: 1450, boil: 3100, Lv: 6.1e6 },
+    al: { name: "aluminium", col: "#b8c0cc", Y: 0.3e9, dmax: 2, splat: 0.5, cp: 900, melt: 933, boil: 2740, Lv: 1.05e7 },
+    soft: { name: "plastic and fabric", col: "#6a7a8a", Y: 0.08e9, dmax: 1.8, cp: 1300, melt: 500, boil: 900, Lv: 1e6 },
+    rock: { name: "rock and iron", col: "#7a6a5a", K: 0.2e9, cp: 800, melt: 1500, boil: 3200, Lv: 1.2e7 },
+    jet: { name: "copper liner", col: "#d08a50", cp: 385, melt: 1358, boil: 2835, Lv: 4.7e6 },
+  };
+  function projKind(r) {
+    const rp = r.rp || 7850, du = rp > 18000 && rp < 19000;
+    switch (r.cls) {
+      case "rod": return du ? "durod" : "wrod";
+      case "rock": return "rock";
+      case "jet": return "jet";
+      case "shell": return "shell";
+      case "ap": return du ? "du" : rp >= 15000 ? "wc" : r.d >= 0.1 ? "capped" : "steel";
+      case "ball": return rp >= 11000 ? "rifle" : "rifles";
+      case "sphere": return rp >= 11000 ? "lead" : rp >= 7500 ? "steelsph" : rp >= 7000 ? "ironsph" : rp >= 2000 ? "al" : "soft";
+      default: return rp >= 11300 ? "lead" : rp >= 10000 ? "jlead" : "soft";
+    }
+  }
+  B.PROJ = PROJ;
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  // Incandescent colour of hot metal (K) mixed over a base colour
+  B.hotColor = function (T, base) {
+    if (!(T > 750)) return base;
+    const k = Math.min(1, (T - 750) / 2200);
+    const r = 255, g = Math.round(60 + 195 * Math.min(1, k * 1.4)), b = Math.round(255 * Math.max(0, k - 0.55) / 0.45);
+    return `rgb(${r},${g},${b})`;
+  };
+
   const PEN_KIND = new Uint8Array(16); PEN_KIND[K.FRAG] = PEN_KIND[K.SPALL] = PEN_KIND[K.JET] = PEN_KIND[K.PELLET] = PEN_KIND[K.ERA] = 1;
 
   class Impact {
@@ -129,6 +183,14 @@ window.BAL = window.BAL || {};
         v, v0: v, f: 1, cls: r.cls, d: sc.d || r.d, L: projLen, yaw: 0, shape: 1, exp: 1, contact: 0, inHard: 0, hardLen: 0, hardMat: 0,
         softLen: 0, fragged: 0, ric: 0, trail: [], cav: [], exitV: -1, depth: 0, stopped: 0,
       };
+      // State of the projectile itself
+      const pk = projKind(r), PK = PROJ[pk];
+      Object.assign(pr, {
+        pk, m0: sc.m, mass: sc.m, d0: pr.d, dc0: pr.d, dv: pr.d, L0: projLen, Lc0: projLen, def: 0, blunt: 1,
+        jk: r.jk != null ? r.jk : PK.jk && pr.d < 0.04 || pk === "capped" ? PK.jk : 0,
+        strip: 0, shat: 0, molten: 0, pyro: 0, nfr: 0, splat: 0, sigMax: 0,
+        Tk: Math.max(293, sc.Tk || 293), Tmax: Math.max(293, sc.Tk || 293), phase: "",
+      });
       if (sc.pellets) pr.on = 0;
       s.p = pr;
       this.np = 0;
@@ -350,8 +412,10 @@ window.BAL = window.BAL || {};
         if (ERA[live]) { this.eraBlast(gx, gy, p); }
         const te = this.teFor(m, p.cls, p.v);
         const hpk = live ? this.hp[i] / 255 : 1;
-        const cost = ds * cs * te * p.shape * hpk / s.P0;
+        const cost = ds * cs * te * p.shape * (SOFT[m] ? 1 : p.blunt) * hpk / s.P0;
         p.f -= cost;
+        this.projDamage(p, m, ds * cs * hpk, cost);
+        if (p.Tk > 750) this.heatCell(i, Math.min(255, (p.Tk - 300) / 9) | 0);
         p.depth += ds * cs;
         if (HARD[m]) p.hardLen += ds * cs;
         // soft tissue: deposit energy for the temporary cavity, yaw and expansion
@@ -376,11 +440,13 @@ window.BAL = window.BAL || {};
       } else if (p.inHard) {
         p.inHard = 0;
         if (p.f > 0 && (MAT[p.hardMat].metal || BRIT[p.hardMat])) this.spallOut(p);
+        if (p.f > 0 && PROJ[p.pk].pyro && !p.pyro && p.v > 300) this.pyrophoric(p);
       }
       // speed from the remaining budget
       const f = Math.max(0, p.f);
-      if (p.cls === "rod") { p.v = p.v0 * Math.pow(f, 0.25); p.L = Math.max(p.d, (this.sc.round.L || p.L) * f); }
+      if (p.cls === "rod") { p.v = p.v0 * Math.pow(f, 0.25); p.L = Math.max(p.d, p.L0 * f); p.mass = p.m0 * p.L / p.L0; }
       else p.v = p.v0 * Math.sqrt(f);
+      p.dv = p.d * Math.max(1, p.exp);
       if (p.f <= 0) {
         p.on = 0; p.v = 0; p.stopped = 1;
         const mm = p.lastMat || this.mat[i] || p.hardMat;
@@ -393,7 +459,7 @@ window.BAL = window.BAL || {};
     holeDiam(p, m) {
       const d = p.d;
       if (SOFT[m]) return d * Math.max(p.exp, 1) * (p.yaw > 0.3 ? 1 + (p.L / d - 1) * Math.sin(p.yaw) * 0.5 : 1);
-      if (p.cls === "rod") return d * 1.6;
+      if (p.cls === "rod") return d * (PROJ[p.pk].head || 1.6) * 1.05;
       if (BRIT[m] || LOOSE[m]) return d * 1.6;
       return d * 1.15;
     }
@@ -463,7 +529,7 @@ window.BAL = window.BAL || {};
       const tx = p.dx - dn * n[0], ty = p.dy - dn * n[1], tl = Math.hypot(tx, ty) || 1;
       rx = rx * 0.35 + tx / tl * 0.65; ry = ry * 0.35 + ty / tl * 0.65;
       const rl = Math.hypot(rx, ry); p.dx = rx / rl; p.dy = ry / rl;
-      p.f *= 0.55; p.v0 = p.v; p.f = 1; p.x -= n[0] * 1.5; p.y -= n[1] * 1.5; p.inHard = 0;
+      p.f *= 0.55; p.v = p.v0 * Math.sqrt(p.f); this.projDamage(p, m, p.d * 1.5, 0.2); p.x -= n[0] * 1.5; p.y -= n[1] * 1.5; p.inHard = 0;
       this.carve(p.x + n[0] * 1.2, p.y + n[1] * 1.2, Math.max(0.6, p.d / this.cs * 0.6), F_PATH, null, m);
       for (let k = 0; k < 24; k++) { const a = Math.atan2(p.dy, p.dx) + this.gauss() * 0.5; const sp = 300 + this.rnd() * 900; this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.002 + this.rnd() * 0.006, K.SPARK, 0, 0); }
       this.log(`Ricochet: ${Math.round(th * 180 / PI)}° obliquity is past the ~${Math.round(crit * 180 / PI)}° skip angle`);
@@ -496,8 +562,110 @@ window.BAL = window.BAL || {};
         const sp = p.v * (0.4 + this.rnd() * 0.35);
         this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.02, K.FRAG, 0.0004 + this.rnd() * 0.0009, MID.rha);
       }
-      p.f *= 0.55; p.d *= 0.8;
+      p.f *= 0.55; p.d *= 0.8; p.dc0 *= 0.8; p.mass *= 0.55; p.nfr += n; p.L *= 0.6;
       this.log("Bullet yawed and broke at the cannelure: fragments radiate sideways");
+    }
+
+    // ------------------------------------------------------------------ damage to the projectile itself
+    // Each step in material m: the stress on the nose (target strength + ½ρv² ram pressure) against the
+    // projectile's own strength decides whether its jacket peels, a hard core shatters, or a ductile nose
+    // mushrooms and sprays; the work done heats what is left.
+    projDamage(p, m, dsm, cost) {
+      const k = PROJ[p.pk], s = this.s, hard = HARD[m];
+      const sig = SIG[m] + 0.5 * RHO[m] * p.v * p.v;
+      if (sig > p.sigMax) p.sigMax = sig;
+      if (p.jk > 0 && !p.strip && hard && sig > (k.peel || 1.5e9)) {
+        p.strip = 1; p.mass *= 1 - p.jk; p.d *= k.dc || 0.8; p.dc0 = p.d;
+        this.shed(p, 6 + ((this.rnd() * 6) | 0), 1.3, 0.25, 0.0002);
+        this.log(p.pk === "capped" ? `Armour-piercing cap knocked off by the ${MAT[m].name}; the shell body bites in` : `Jacket stripped on ${MAT[m].name}: the ${k.name} carries on alone (${Math.round((1 - p.jk) * 100)}% of the mass)`);
+      }
+      if (k.K && !p.shat && (hard || BRIT[m]) && sig > k.K && p.v > 150) {
+        p.shat = 1;
+        const keep = 0.3 + 0.2 * this.rnd(), n = 8 + ((this.rnd() * 10) | 0);
+        this.shed(p, n, 0.55, 0.6, s.P0 * Math.max(p.f, 0) * 0.1);
+        p.f *= keep; p.mass *= keep; p.d *= 1.25; p.dc0 = p.d; p.L = Math.max(p.d, p.L * 0.45); p.blunt = 1.6;
+        this.log(`${cap(k.name)} shattered: ${B.sig(sig / 1e9, 2)} GPa at the face is past its ~${B.sig(k.K / 1e9, 2)} GPa strength (${n} pieces)`);
+      }
+      if (k.Y && sig > k.Y && !p.shat) {
+        // plastic work: the nose keeps flowing while the energy it is losing goes into the flow,
+        // so a bullet stopped by a plate flattens fully even if it only dents the plate
+        const over = Math.min(sig / k.Y - 1, 60);
+        const dDef = (cost * Math.sqrt(over) * 1.1 + dsm / p.dc0 * over * 0.02) * (hard ? 1 : 0.12);
+        p.def += dDef;
+        const g = 1 + (k.dmax - 1) * (1 - Math.exp(-p.def));
+        p.d = p.dc0 * g; p.L = Math.max(p.dc0 * 0.22, Math.min(p.L, p.Lc0 / (g * g)));
+        if (hard) p.blunt = Math.max(p.blunt, g);
+        if (hard && k.splat) {
+          // spray needs the metal near melting: scale by impact energy against the energy to melt it
+          const vr2 = 2 * k.cp * (k.melt - 293), sprayK = Math.min(1, p.v * p.v / vr2 + 0.1);
+          const lose = Math.min(p.mass - p.m0 * (1 - k.splat), p.mass * dDef * 0.3 * sprayK);
+          if (lose > 0) {
+            p.mass -= lose; p.splat += lose;
+            if (this.rnd() < Math.min(1, dDef * 4)) this.shed(p, 3, 1.5, 0.3, 0);
+          }
+          if (!p.phase && g > 1.3) { p.phase = "m"; this.log(`Nose mushrooming against ${MAT[m].name} (${B.sig(sig / 1e9, 2)} GPa against a ${B.sig(k.Y / 1e9, 2)} GPa ${k.name})`); }
+          if (p.phase === "m" && g > 1 + (k.dmax - 1) * 0.8) { p.phase = "p"; this.log(`Flattened into a ${B.fmtLen(p.d)} pancake; ${Math.round(p.splat / p.m0 * 100)}% of the mass sprayed off`); }
+        }
+      }
+      if (k.erode && hard) p.mass *= Math.exp(-k.erode * dsm / Math.max(p.d, 1e-4));
+      // Heating: the share of the lost energy that stays in the projectile
+      if (cost > 0) {
+        const eta = SOFT[m] ? 0.01 : k.rod ? 0.05 : k.Y && sig > k.Y ? 0.3 : p.shat ? 0.15 : 0.08;
+        let dT = eta * s.KE * cost / (Math.max(p.mass, p.m0 * 0.01) * k.cp);
+        if (p.Tk > k.melt) dT *= 0.15; // past melting, the heat goes into liquid metal that sprays away
+        p.Tk = Math.min(k.boil, p.Tk + dT);
+        if (p.Tk > p.Tmax) p.Tmax = p.Tk;
+        if (!p.molten && p.Tk >= k.melt) {
+          p.molten = 1;
+          this.log(`${cap(k.name)} reached its melting point (${Math.round(k.melt - 273)} °C): ${k.Y ? "molten spray" : "the nose is liquid metal"}`);
+          if (k.splat) { const lose = p.mass * 0.25; p.mass -= lose; p.splat += lose; this.shed(p, 8, 1.6, 0.35, 0); }
+        }
+      }
+    }
+
+    // throw bits of the projectile: n pieces, spread (rad), speed factor, penetration budget each
+    shed(p, n, spread, spf, bud) {
+      const base = Math.atan2(p.dy, p.dx);
+      for (let j = 0; j < n; j++) {
+        const back = this.rnd() < 0.3 && bud === 0;
+        const a = base + (back ? PI : 0) + this.gauss() * spread;
+        const sp = p.v * spf * (0.4 + this.rnd());
+        this.addP(p.x - p.dx, p.y - p.dy, Math.cos(a) * sp, Math.sin(a) * sp, 0.004 + this.rnd() * 0.01, bud > 0 ? K.FRAG : K.SPARK, bud > 0 ? bud * (0.5 + this.rnd()) : 0, bud > 0 ? MID.rha : 0);
+      }
+      p.nfr += n;
+    }
+
+    // Uranium fines burn in air: a flash and fires behind the armour
+    pyrophoric(p) {
+      p.pyro = 1;
+      for (let n = 0; n < 50; n++) { const a = Math.atan2(p.dy, p.dx) + this.gauss() * 0.7, sp = p.v * (0.05 + 0.3 * this.rnd()); this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.02 + this.rnd() * 0.12, K.FIRE, 0, 0); }
+      const rc = Math.max(2, 3 * p.d / this.cs);
+      for (let yy = Math.max(0, (p.y - rc) | 0); yy <= Math.min(H - 1, (p.y + rc) | 0); yy++) for (let xx = Math.max(0, (p.x - rc) | 0); xx <= Math.min(W - 1, (p.x + rc) | 0); xx++) {
+        if ((xx - p.x) * (xx - p.x) + (yy - p.y) * (yy - p.y) < rc * rc) this.heatCell(yy * W + xx, 220);
+      }
+      this.log("Uranium fines ignite as they leave the armour (pyrophoric flash)");
+    }
+
+    // What happened to the projectile, in words
+    projState() {
+      const s = this.s, p = s.p, r = this.sc.round, k = PROJ[p.pk];
+      if (p.phase === "vap") return p.phaseText;
+      if (r.jet && s.jet) return "liner collapsed into a jet";
+      if (r.hesh && p.det) return "squashed flat and detonated";
+      if (p.det || s.mode === "nuke" || s.mode === "prox" || s.mode === "wave") return s.mode === "wave" ? (r.he || r.nuke ? "burst in the air" : "broke up and burned in the air") : "detonated (body is fragments)";
+      if (!p.contact) return "intact, in flight";
+      const out = [];
+      if (p.shat) out.push("shattered");
+      else if (p.fragged) out.push("fragmented");
+      if (k.rod && p.L < p.L0 * 0.98) out.push(`eroded to ${Math.max(1, Math.round(p.L / p.L0 * 100))}% length`);
+      const g = p.d / p.dc0;
+      if (!p.shat && g > 1.05) out.push(g > 1 + (k.dmax - 1) * 0.8 ? "flattened" : g > 1.3 ? "mushroomed" : "nose deformed");
+      if (p.exp > 1.05) out.push("expanded");
+      if (p.yaw > 0.5) out.push("tumbled");
+      if (p.strip) out.push(p.pk === "capped" ? "cap knocked off" : "jacket stripped");
+      if (p.molten) out.push("partly molten");
+      if (p.ric) out.push("ricocheted");
+      return out.length ? out.join(", ") : "intact";
     }
 
     splash(p) {
@@ -777,7 +945,16 @@ window.BAL = window.BAL || {};
       s.crater = { cx: p.x, cy: p.y, depth: c.depth, rad: c.rad, T: c.T, t: 0, done: 0, last: 0 };
       p.on = 0;
       for (let k = 0; k < 120; k++) { const a = Math.atan2(-this.dir[1], -this.dir[0]) + this.gauss() * 1.2, sp = Math.min(this.sc.v, 3e4) * (0.05 + this.rnd() * 0.2); this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, c.T * (0.3 + this.rnd()), K.PLASMA, 0, 0); }
-      this.log(`Hypervelocity impact: the projectile vaporises; crater ${B.fmtLen(2 * c.rad)} wide, ${B.fmtLen(c.depth)} deep`);
+      // Shock heating: about a quarter of the impact energy ends up as heat in the projectile
+      const k = PROJ[p.pk], v = this.sc.v, e = 0.125 * v * v;
+      const eMelt = k.cp * (k.melt - 293) + 3e5, eVap = k.cp * (k.boil - 293) + 3e5 + k.Lv;
+      let what;
+      if (v > 0.05 * 299792458) { what = "turned into a plasma of bare nuclei"; p.Tk = 1e9; }
+      else if (e > eVap) { what = e > 4 * eVap ? "vaporised outright" : "partly vaporised, the rest molten"; p.Tk = k.boil * Math.min(20, 1 + 0.15 * (e - eVap) / eVap); }
+      else if (e > eMelt) { const fr = (e - eMelt) / (eVap - eMelt); what = `melted (${Math.round(fr * 100)}% of the way to boiling away)`; p.Tk = k.melt + (k.boil - k.melt) * Math.min(1, fr * 2); }
+      else { what = "shattered into hot fragments"; p.Tk = 293 + e / k.cp; }
+      p.Tmax = p.Tk; p.mass = 0; p.phase = "vap"; p.phaseText = what; p.contact = 1;
+      this.log(`Hypervelocity impact: the projectile is ${what}; crater ${B.fmtLen(2 * c.rad)} wide, ${B.fmtLen(c.depth)} deep`);
       const fin = this.layerEnd[this.layerEnd.length - 1];
       if (this.sc.target.kind !== "area" && c.depth >= fin * 0.999) {
         s.crater.perf = 1;

@@ -157,7 +157,7 @@ window.BAL = window.BAL || {};
       }
     }
     // projectile
-    if (p.on) drawProjectile(ctx, imp.sc.round, tx(p.x), ty(p.y), Math.atan2(p.dy, p.dx) + p.yaw, p.L / cs * sc, p.d / cs * sc, p.v, xr, s.t);
+    if (p.on || p.stopped) drawProjectile(ctx, imp.sc.round, tx(p.x), ty(p.y), Math.atan2(p.dy, p.dx) + p.yaw, p.L / cs * sc, p.d / cs * sc, p.v, xr, s.t, p);
     // flash
     if (s.flash > 0.02) {
       const R = Math.max(30, Math.min(cw, ch) * 0.25) * s.flash;
@@ -171,7 +171,7 @@ window.BAL = window.BAL || {};
     return { sc, ox, oy };
   };
 
-  function drawProjectile(ctx, r, x, y, ang, Lp, dp, v, xr, t) {
+  function drawProjectile(ctx, r, x, y, ang, Lp, dp, v, xr, t, st) {
     const small = Lp < 7;
     const L = Math.max(Lp, 7), d = Math.max(dp, small ? 3 : 2);
     ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
@@ -181,8 +181,12 @@ window.BAL = window.BAL || {};
       ctx.fillStyle = g; ctx.fillRect(-L * 4, -d * 0.35, L * 4, d * 0.7);
     }
     ctx.fillStyle = xr ? "#ffffff" : r.cls === "rod" ? "#8d9690" : r.cls === "shell" || r.cls === "jet" ? "#7d8460" : r.cls === "ap" ? "#3a3a3e" : r.cls === "sphere" ? "#9a9aa2" : r.cls === "rock" ? "#7a6a5a" : "#c8874a";
+    if (st && !xr) ctx.fillStyle = B.hotColor(st.Tk, ctx.fillStyle);
     ctx.beginPath();
-    if (r.cls === "sphere" || r.cls === "rock") ctx.arc(-d / 2, 0, d / 2, 0, 2 * PI);
+    if (st && r.cls !== "sphere" && r.cls !== "rod" && st.dv > st.dc0 * 1.08) { // mushroomed nose
+      const dc = Math.max(2, d * st.dc0 / st.d), cap = Math.min(L * 0.45, d * 0.5);
+      ctx.rect(-L, -dc / 2, L - cap * 0.5, dc); ctx.ellipse(-cap * 0.5, 0, cap * 0.5, d * st.dv / st.d / 2, 0, 0, 2 * PI);
+    } else if (r.cls === "sphere" || r.cls === "rock") ctx.arc(-d / 2, 0, d / 2, 0, 2 * PI);
     else if (r.cls === "rod") {
       ctx.rect(-L, -d / 2, L * 0.97, d); ctx.moveTo(0, 0); ctx.lineTo(-L * 0.06, -d / 2); ctx.lineTo(-L * 0.06, d / 2);
       ctx.moveTo(-L, -d * 2.2); ctx.lineTo(-L * 0.88, -d / 2); ctx.lineTo(-L, -d / 2); ctx.moveTo(-L, d * 2.2); ctx.lineTo(-L * 0.88, d / 2); ctx.lineTo(-L, d / 2);
@@ -194,6 +198,38 @@ window.BAL = window.BAL || {};
     ctx.restore();
   }
   B.drawProjectile = drawProjectile;
+
+  // Before/after sketch of the projectile as inline SVG (dim outline: as fired; filled: now)
+  B.projSketch = function (imp) {
+    const p = imp.s.p, r = imp.sc.round, k = B.PROJ[p.pk];
+    const Wd = 300, Hd = 64, pad = 8;
+    const sc = Math.min((Wd / 2 - 2 * pad) / Math.max(p.L0, p.d0), (Hd - 2 * pad) / Math.max(p.d0 * 2.2, p.d, (k.head || 1) * p.d0));
+    const shape = (x1, L, d, dc, kind, fill, stroke, dash) => {
+      const y = Hd / 2, x0 = x1 - L * sc, h = d * sc / 2, hc = dc * sc / 2;
+      const st = `fill="${fill}" stroke="${stroke}" stroke-width="1"${dash ? ' stroke-dasharray="3 2"' : ""}`;
+      if (kind === "sphere") return `<ellipse cx="${x1 - Math.min(L, d) * sc / 2}" cy="${y}" rx="${Math.max(1, Math.min(L, d) * sc / 2)}" ry="${Math.max(1, h)}" ${st}/>`;
+      if (kind === "rod") {
+        const fin = Math.min(L, p.L0 * 0.12) * sc, head = Math.min(L * sc * 0.15, h * 1.4);
+        return `<path d="M${x0},${y - hc}H${x1 - head}L${x1},${y - h}V${y + h}L${x1 - head},${y + hc}H${x0}Z M${x0},${y - hc * 3.2}L${x0 + fin},${y - hc}H${x0}Z M${x0},${y + hc * 3.2}L${x0 + fin},${y + hc}H${x0}Z" ${st}/>`;
+      }
+      if (kind === "mush") { const cap = Math.max(2, Math.min(L * sc * 0.45, h)); return `<path d="M${x0},${y - hc}H${x1 - cap}Q${x1 - cap},${y - h} ${x1 - cap * 0.3},${y - h}Q${x1},${y - h} ${x1},${y}Q${x1},${y + h} ${x1 - cap * 0.3},${y + h}Q${x1 - cap},${y + h} ${x1 - cap},${y + hc}H${x0}Z" ${st}/>`; }
+      return `<path d="M${x0},${y - h}H${x1 - L * sc * 0.45}Q${x1 - L * sc * 0.08},${y - h} ${x1},${y}Q${x1 - L * sc * 0.08},${y + h} ${x1 - L * sc * 0.45},${y + h}H${x0}Z" ${st}/>`;
+    };
+    const kindOf = (now) => r.cls === "sphere" || r.cls === "rock" ? "sphere" : r.cls === "rod" ? "rod" : now && p.dv > p.dc0 * 1.08 ? "mush" : "bullet";
+    let out = shape(Wd / 2 - pad, p.L0, p.d0, p.d0, kindOf(false), "none", "rgba(255,255,255,0.35)", true);
+    const x1 = Wd - pad, col = B.hotColor(p.Tk, k.col);
+    const gone = p.phase === "vap" || p.det || imp.s.mode === "wave" || imp.s.mode === "nuke" || imp.s.mode === "prox";
+    if (gone) {
+      for (let j = 0; j < 40; j++) { const a = j * 2.4, rr = 4 + (j * 7) % 22; out += `<circle cx="${x1 - 40 + Math.cos(a) * rr}" cy="${Hd / 2 + Math.sin(a) * rr * 0.8}" r="${1 + (j % 3) * 0.6}" fill="${B.hotColor(Math.min(p.Tk, 4000), "#bfe6ff")}" opacity="0.8"/>`; }
+    } else if (p.mass > 0) {
+      out += shape(x1, Math.max(p.L, p.d * 0.2), p.dv, Math.min(p.dc0, p.dv), kindOf(true), col, "rgba(0,0,0,0.5)", false);
+    }
+    if (p.nfr > 0 && !gone) {
+      const n = Math.min(18, p.nfr);
+      for (let j = 0; j < n; j++) { const a = j * 2.4 + 0.5, rr = 6 + (j * 5) % 16; out += `<rect x="${x1 - p.L * sc - 10 + Math.cos(a) * rr}" y="${Hd / 2 + Math.sin(a) * rr}" width="2.2" height="1.6" fill="${p.strip && j % 2 ? "#c8874a" : col}" opacity="0.75"/>`; }
+    }
+    return `<svg class="bx-sketch" viewBox="0 0 ${Wd} ${Hd}" width="100%" height="${Hd}"><text x="${pad}" y="11" font-size="9" fill="rgba(255,255,255,0.5)">as fired</text><text x="${Wd / 2 + pad}" y="11" font-size="9" fill="rgba(255,255,255,0.5)">now</text>${out}</svg>`;
+  };
 
   function nice(x) { const e = Math.pow(10, Math.floor(Math.log10(x))); const f = x / e; return (f >= 5 ? 5 : f >= 2 ? 2 : 1) * e; }
   function scaleBar(ctx, x, y, pxPerM, col) {

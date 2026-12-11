@@ -137,7 +137,7 @@ window.BAL = window.BAL || {};
     { id: "m2", cat: "heavy", name: ".50 BMG (M2 / Barrett M82)", cal: 12.7, twist: 0.381, rounds: [
       { id: "m33", n: "M33 ball", m: 0.0429, d: 0.01295, v: 887, drag: "G7", bc: 0.33, cls: "ball", pen: 20, yaw: 0.3, L: 0.058, rp: 9000 },
       { id: "m8", n: "M8 API", m: 0.0404, d: 0.01295, v: 888, drag: "G7", bc: 0.33, cls: "ap", pen: 24, inc: 1, L: 0.058, rp: 7850 },
-      { id: "m903", n: "M903 SLAP (tungsten sabot)", m: 0.0235, d: 0.0078, v: 1219, drag: "G7", bc: 0.2, cls: "ap", pen: 34, L: 0.035, rp: 17500, info: "Saboted light armour penetrator: a 7.8 mm tungsten dart at 1.2 km/s." },
+      { id: "m903", n: "M903 SLAP (tungsten sabot)", m: 0.0235, d: 0.0078, v: 1219, drag: "G7", bc: 0.2, cls: "ap", pen: 34, L: 0.035, rp: 17500, jk: 0, info: "Saboted light armour penetrator: a 7.8 mm tungsten dart at 1.2 km/s." },
       { id: "mk211", n: "Mk 211 Raufoss HEIAP", m: 0.0435, d: 0.01295, v: 915, drag: "G7", bc: 0.33, cls: "ap", pen: 18, he: 0.0014, fz: "delay", dly: 0.00006, inc: 1, L: 0.058, rp: 17500, info: "Tungsten core, RDX and zirconium: bursts into fragments just after passing light armour." },
     ] },
     { id: "kpv", cat: "heavy", name: "14.5x114 (KPV)", cal: 14.5, twist: 0.42, rounds: [
@@ -149,7 +149,7 @@ window.BAL = window.BAL || {};
       { id: "pgu28", n: "PGU-28 SAPHEI", m: 0.102, d: 0.02, v: 1050, drag: "G7", bc: 0.31, cls: "ap", pen: 14, he: 0.011, fz: "delay", dly: 0.00015, inc: 1, L: 0.07, rp: 7850 },
     ] },
     { id: "m242", cat: "heavy", name: "25 mm M242 Bushmaster", cal: 25, twist: 0.7, rounds: [
-      { id: "m791", n: "M791 APDS-T", m: 0.093, d: 0.016, v: 1345, drag: "G7", bc: 0.28, cls: "ap", pen: 60, L: 0.06, rp: 17500, tr: 1 },
+      { id: "m791", n: "M791 APDS-T", m: 0.093, d: 0.016, v: 1345, drag: "G7", bc: 0.28, cls: "ap", pen: 60, L: 0.06, rp: 17500, tr: 1, jk: 0 },
       { id: "m919", n: "M919 APFSDS-T (DU)", m: 0.096, d: 0.011, v: 1420, drag: "G7", bc: 0.31, cls: "rod", pen: 90, L: 0.12, rp: 18600, tr: 1 },
       { id: "m792", n: "M792 HEI-T", m: 0.185, d: 0.025, v: 1100, drag: "G7", bc: 0.3, cls: "shell", pen: 8, he: 0.032, fz: "pd", inc: 1, L: 0.1, rp: 7850, tr: 1 },
     ] },

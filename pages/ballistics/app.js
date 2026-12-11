@@ -426,8 +426,26 @@
       return `<li class="${cls}"><span>${t.name}</span><b>${st}</b></li>`;
     });
     const uniq = [...new Map(tags.map((x) => [x, x])).values()];
-    return `<h3>Impact</h3>${kv(list)}${uniq.length ? `<h3>Damage</h3><ul class="bx-tags">${uniq.join("")}</ul>` : ""}`;
+    return `<h3>Impact</h3>${kv(list)}${projHud()}${uniq.length ? `<h3>Damage</h3><ul class="bx-tags">${uniq.join("")}</ul>` : ""}`;
   }
+  // What the impact did to the projectile itself
+  function projHud() {
+    const s = imp.s, p = s.p, r = imp.sc.round;
+    if (!p || p.m0 == null || r.jet) return "";
+    const k = B.PROJ[p.pk], gone = p.phase === "vap" || p.det || s.mode === "wave" || s.mode === "nuke" || s.mode === "prox";
+    const list = [
+      ["State", imp.projState()],
+      ["Material", k.name],
+      !gone ? ["Mass left", `${B.fmtMass(p.mass)} (${Math.round(p.mass / p.m0 * 100)}%)`] : null,
+      !gone && Math.abs(p.dv / p.d0 - 1) > 0.02 ? ["Diameter", `${B.fmtLen(p.dv)} (${B.sig(p.dv / p.d0, 2)}× calibre)`] : null,
+      !gone && Math.abs(p.L / p.L0 - 1) > 0.02 ? ["Length", `${B.fmtLen(p.L)} of ${B.fmtLen(p.L0)}`] : null,
+      ["Temperature", fmtT(p.Tk) + (p.Tmax > p.Tk + 5 ? " · peak " + fmtT(p.Tmax) : "")],
+      p.sigMax > 0 ? ["Peak nose stress", B.sig(p.sigMax / 1e9, 2) + " GPa"] : null,
+      p.nfr > 0 && !gone ? ["Pieces shed", String(p.nfr)] : null,
+    ];
+    return `<h3>Projectile</h3>${B.projSketch(imp)}${kv(list)}`;
+  }
+  function fmtT(K) { return K > 1e6 ? B.sig(K, 2) + " K" : Math.round(K - 273.15) + " °C"; }
   function hudAfter() {
     if (!fx) return "<h3>Aftermath</h3><p>Nothing reached the ground.</p>";
     const list = [
