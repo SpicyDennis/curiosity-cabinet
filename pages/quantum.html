@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Quantum Drawer · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    body { --accent: #9d8cff; background: #05060b; }
+    .q-wrap { display: flex; flex-direction: column; height: calc(100vh - 49px); min-height: 620px; }
+    .q-tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; background: #080a11; }
+    .q-tabs button {
+      background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+      padding: 6px 14px; font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap;
+    }
+    .q-tabs button:hover { color: var(--text); border-color: var(--muted); }
+    .q-tabs button.on { color: var(--accent); border-color: var(--accent); background: rgba(157, 140, 255, .09); }
+    .q-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 350px; min-height: 0; }
+    .q-view { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+    .q-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    .q-hint { position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #8f9ab4; pointer-events: none; text-align: right; text-shadow: 0 1px 6px #000; }
+    .q-html { position: absolute; inset: 0; overflow: auto; padding: 22px 24px 40px; display: none; }
+    .q-panel { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 20px 20px 28px; }
+    .q-panel h2 { margin: 0 0 6px; font-weight: 400; font-size: 25px; letter-spacing: -0.01em; }
+    .q-panel .lede { color: #c4cad8; font-size: 14px; }
+    .q-panel .lede p { margin: 0 0 8px; }
+    .q-panel .weird { margin-top: 20px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--panel-2); border-radius: 0 10px 10px 0; font-size: 13.5px; color: #d6daea; }
+    .q-panel .weird b { color: var(--accent); }
+    .ctl { margin-top: 14px; }
+    .ctl > .lab { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: 6px; display: flex; justify-content: space-between; gap: 8px; }
+    .ctl > .lab .val { text-transform: none; letter-spacing: 0; color: #cfd5e6; font-family: var(--mono); }
+    .seg { display: flex; flex-wrap: wrap; gap: 5px; }
+    .seg button, .q-btn {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer;
+    }
+    .seg button:hover, .q-btn:hover { border-color: var(--muted); }
+    .seg button.on { border-color: var(--accent); color: var(--accent); background: rgba(157, 140, 255, .1); }
+    .q-btn.primary { border-color: var(--accent); color: var(--accent); }
+    .q-panel input[type=range] { width: 100%; accent-color: var(--accent); }
+    .tog { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; margin-top: 12px; }
+    .tog input { accent-color: var(--accent); }
+    .readout { font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #cfd5e6; background: #0d1018; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; margin-top: 14px; white-space: pre-wrap; }
+    .sub-box { border: 1px solid var(--line); border-radius: 10px; padding: 2px 12px 12px; margin-top: 12px; }
+    /* particle zoo */
+    .zoo h3 { margin: 22px 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+    .zoo h3:first-child { margin-top: 0; }
+    .zoo .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+    .zoo .p {
+      text-align: left; background: #0e111a; color: var(--text); border: 1px solid var(--line); border-top: 3px solid var(--c);
+      border-radius: 12px; padding: 10px 12px 12px; cursor: pointer; font: inherit; position: relative;
+    }
+    .zoo .p:hover { border-color: var(--c); }
+    .zoo .p.on { border-color: var(--c); box-shadow: 0 0 0 1px var(--c), 0 0 24px -6px var(--c); }
+    .zoo .p .sym { font-size: 30px; font-family: Georgia, "Times New Roman", serif; font-style: italic; line-height: 1.1; color: var(--c); }
+    .zoo .p .nm { font-size: 13.5px; margin-top: 4px; }
+    .zoo .p .ms { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
+    .zoo .p .q { position: absolute; right: 10px; top: 8px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .zoo .intro { color: #c4cad8; max-width: 760px; font-size: 14.5px; margin: 0 0 18px; }
+    .massbar { position: relative; height: 26px; margin-top: 8px; border-radius: 6px; background: linear-gradient(90deg, #1a2333, #2a1a33); }
+    .massbar .mk { position: absolute; top: -3px; width: 3px; height: 32px; background: var(--accent); border-radius: 2px; box-shadow: 0 0 10px var(--accent); }
+    .massbar .tk { position: absolute; bottom: -18px; font-size: 10px; color: var(--muted); transform: translateX(-50%); font-family: var(--mono); }
+    .facts { margin-top: 30px; font-size: 13.5px; color: #d6daea; }
+    @media (max-width: 860px) {
+      .q-wrap { height: auto; }
+      .q-main { grid-template-columns: 1fr; }
+      .q-view { height: 64vh; min-height: 400px; }
+      .q-panel { border-left: 0; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div class="q-wrap">
+    <nav class="q-tabs" id="tabs"></nav>
+    <div class="q-main">
+      <div class="q-view" id="view">
+        <canvas id="cv"></canvas>
+        <div class="q-html" id="html"></div>
+        <div class="q-hint" id="hint"></div>
+      </div>
+      <aside class="q-panel" id="panel"></aside>
+    </div>
+  </div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+  const TAU = Math.PI * 2, rad = (d) => d * Math.PI / 180;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const ease = (t) => t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+  const cv = $("cv"), ctx = cv.getContext("2d"), view = $("view");
+  let W = 0, H = 0, DPR = 1, cur = null;
+
+  // ---------- shared helpers ----------
+  function hsl(h, s, l) { // -> [r,g,b] 0..255
+    const a = s * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return [f(0) * 255 | 0, f(8) * 255 | 0, f(4) * 255 | 0];
+  }
+  // Phase colour wheel: the complex phase of a wavefunction, as a hue.
+  const PH = [], PH_CSS = [];
+  for (let i = 0; i < 64; i++) { const c = hsl(i / 64 * 360, 0.85, 0.58); PH.push(c); PH_CSS.push(`rgb(${c})`); }
+  const phaseIdx = (re, im) => ((Math.atan2(im, re) / TAU + 1) * 64 | 0) % 64;
+
+  function wl2rgb(nm) { // wavelength (nm) -> display colour; UV and IR get stand-in colours
+    if (nm < 380) return [150, 120, 255];
+    if (nm > 750) return [170, 50, 40];
+    let r = 0, g = 0, b = 0;
+    if (nm < 440) { r = -(nm - 440) / 60; b = 1; } else if (nm < 490) { g = (nm - 440) / 50; b = 1; }
+    else if (nm < 510) { g = 1; b = -(nm - 510) / 20; } else if (nm < 580) { r = (nm - 510) / 70; g = 1; }
+    else if (nm < 645) { r = 1; g = -(nm - 645) / 65; } else r = 1;
+    const f = nm < 420 ? 0.35 + 0.65 * (nm - 380) / 40 : nm > 700 ? 0.35 + 0.65 * (750 - nm) / 50 : 1;
+    return [r, g, b].map((v) => Math.round(255 * Math.pow(v * f, 0.8)));
+  }
+  const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+  // In-place radix-2 FFT on separate real/imaginary arrays.
+  function fft(re, im, inv) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (inv ? TAU : -TAU) / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let j = 0; j < h; j++) {
+          const a = i + j, b = a + h;
+          const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+        }
+      }
+    }
+    if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  }
+
+  function text(s, x, y, o = {}) {
+    ctx.font = `${o.weight || 400} ${o.size || 13}px ${o.mono ? 'Consolas, "Cascadia Code", monospace' : '"Segoe UI", system-ui, sans-serif'}`;
+    ctx.fillStyle = o.color || "#c9d1e4"; ctx.textAlign = o.align || "left"; ctx.textBaseline = o.base || "alphabetic";
+    ctx.fillText(s, x, y);
+  }
+  function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+  // ---------- control-panel builders ----------
+  const UI = {
+    box(parent, label) {
+      const d = el("div", "ctl");
+      if (label) { const l = el("div", "lab"); l.innerHTML = `<span>${label}</span><span class="val"></span>`; d.append(l); }
+      parent.append(d); return d;
+    },
+    seg(parent, label, opts, val, cb) {
+      const d = UI.box(parent, label), s = el("div", "seg"); d.append(s);
+      let btns = [];
+      const set = (v) => { val = v; btns.forEach((b) => b.classList.toggle("on", b._v === v)); };
+      const build = (o) => {
+        s.innerHTML = "";
+        btns = o.map(([v, t, title]) => { const b = el("button"); b.innerHTML = t; b._v = v; if (title) b.title = title; b.onclick = () => { set(v); cb(v); }; s.append(b); return b; });
+        set(val);
+      };
+      build(opts); return { set, build, el: d };
+    },
+    slider(parent, label, min, max, step, val, fmt, cb) {
+      const d = UI.box(parent, label), v = d.querySelector(".val"), r = el("input");
+      r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = val;
+      const show = () => { v.textContent = fmt(+r.value); };
+      r.oninput = () => { show(); cb(+r.value); }; show(); d.append(r);
+      return { set(x) { r.value = x; show(); }, el: d };
+    },
+    toggle(parent, label, val, cb) {
+      const l = el("label", "tog"), c = el("input"); c.type = "checkbox"; c.checked = val;
+      c.onchange = () => cb(c.checked); l.append(c, document.createTextNode(label)); parent.append(l);
+      return { set(x) { c.checked = x; } };
+    },
+    buttons(parent, list) {
+      const d = UI.box(parent); d.classList.add("seg");
+      for (const [t, fn, cls] of list) { const b = el("button", "q-btn" + (cls ? " " + cls : "")); b.textContent = t; b.onclick = fn; d.append(b); }
+      return d;
+    },
+    readout(parent) { const d = el("div", "readout"); parent.append(d); return d; },
+  };
+
+  // =====================================================================
+  // 1. Orbitals: hydrogen wavefunctions sampled as a cloud of detections
+  // =====================================================================
+  const orbitals = (() => {
+    const MAXN = 80000, LN = "spdfgh";
+    const MNAME = {
+      1: { "-1": "y", 0: "z", 1: "x" },
+      2: { "-2": "xy", "-1": "yz", 0: "z²", 1: "xz", 2: "x²−y²" },
+      3: { "-3": "y(3x²−y²)", "-2": "xyz", "-1": "yz²", 0: "z³", 1: "xz²", 2: "z(x²−y²)", 3: "x(x²−3y²)" },
+    };
+    let n = 3, l = 2, m = 0, N = 40000, mode = "cloud", auto = true;
+    let pts = null, ext = 10, radial = null, rM = 1, shown = MAXN, building = false;
+    let yaw = 0.7, pitch = -0.42, zoom = 1, drag = null;
+    let off, octx, img, buf, aR, aG, aB, CW = 0, CH = 0;
+    const LUT = new Uint8Array(4096);
+    for (let i = 0; i < 4096; i++) LUT[i] = 255 * (1 - Math.exp(-i / 70));
+    let segN, segL, segM, ro;
+
+    const name = () => `${n}${LN[l]}${l && MNAME[l] ? " " + MNAME[l][m] : l ? ` (m=${m})` : ""}`;
+    function lag(k, a, x) { // generalized Laguerre polynomial
+      if (k === 0) return 1;
+      let p0 = 1, p1 = 1 + a - x;
+      for (let j = 1; j < k; j++) { const p2 = ((2 * j + 1 + a - x) * p1 - (j + a) * p0) / (j + 1); p0 = p1; p1 = p2; }
+      return p1;
+    }
+    const Rad = (r) => { const rho = 2 * r / n; return Math.pow(rho, l) * Math.exp(-rho / 2) * lag(n - l - 1, 2 * l + 1, rho); };
+    function plm(L, M, x) { // associated Legendre
+      let pmm = 1; const s = Math.sqrt(Math.max(0, 1 - x * x)); let f = 1;
+      for (let i = 1; i <= M; i++) { pmm *= -f * s; f += 2; }
+      if (L === M) return pmm;
+      let pm1 = x * (2 * M + 1) * pmm;
+      if (L === M + 1) return pm1;
+      let pll = 0;
+      for (let ll = M + 2; ll <= L; ll++) { pll = ((2 * ll - 1) * x * pm1 - (ll + M - 1) * pmm) / (ll - M); pmm = pm1; pm1 = pll; }
+      return pll;
+    }
+    const Yr = (ct, ph) => { const am = Math.abs(m), p = plm(l, am, ct); return m > 0 ? p * Math.cos(am * ph) : m < 0 ? p * Math.sin(am * ph) : p; };
+
+    function generate() {
+      rM = 3 * n * n + 8;
+      const B = 3000, cdf = new Float64Array(B + 1); radial = new Float64Array(B);
+      let s = 0;
+      for (let i = 0; i < B; i++) { const r = (i + 0.5) / B * rM, R = Rad(r), p = r * r * R * R; radial[i] = p; s += p; cdf[i + 1] = s; }
+      for (let i = 0; i <= B; i++) cdf[i] /= s;
+      let e = B; for (let i = 0; i <= B; i++) if (cdf[i] > 0.993) { e = i; break; }
+      ext = e / B * rM;
+      let ym = 0;
+      for (let i = 0; i <= 60; i++) for (let j = 0; j < 120; j++) { const v = Yr(Math.cos(Math.PI * i / 60), TAU * j / 120); ym = Math.max(ym, v * v); }
+      ym *= 1.1;
+      pts = new Float32Array(MAXN * 4);
+      for (let k = 0; k < MAXN; k++) {
+        let ct, ph, y;
+        do { ct = 2 * Math.random() - 1; ph = TAU * Math.random(); y = Yr(ct, ph); } while (y * y < Math.random() * ym);
+        const u = Math.random(); let lo = 0, hi = B;
+        while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cdf[mid] < u) lo = mid; else hi = mid; }
+        const r = (lo + Math.random()) / B * rM, st = Math.sqrt(1 - ct * ct);
+        pts[k * 4] = r * st * Math.cos(ph); pts[k * 4 + 1] = r * st * Math.sin(ph); pts[k * 4 + 2] = r * ct;
+        pts[k * 4 + 3] = Rad(r) * y >= 0 ? 1 : -1;
+      }
+      updateReadout();
+    }
+    function updateReadout() {
+      if (!ro) return;
+      const E = -13.6057 / (n * n);
+      ro.textContent = `orbital      ${name()}\nenergy       ${E.toFixed(2)} eV\nradial nodes ${n - l - 1}   (spheres where it is never found)\nangular nodes ${l}  (planes or cones)\nshells shown ${mode === "slice" ? "thin slice through the middle" : "whole cloud"}`;
+    }
+    function setN(v) { n = v; if (l > n - 1) l = n - 1; if (Math.abs(m) > l) m = 0; rebuildLM(); generate(); }
+    function rebuildLM() {
+      segL.build(Array.from({ length: n }, (_, i) => [i, LN[i]])); segL.set(l);
+      const ms = []; for (let k = -l; k <= l; k++) ms.push([k, l === 0 ? "s" : MNAME[l] ? MNAME[l][k] : `m=${k}`]);
+      segM.build(ms); segM.set(m);
+    }
+    function ensureBuf() {
+      const S = Math.min(1, Math.sqrt(650000 / (W * H)));
+      const cw = Math.max(1, Math.round(W * S)), ch = Math.max(1, Math.round(H * S));
+      if (cw === CW && ch === CH && off) return;
+      CW = cw; CH = ch; off = document.createElement("canvas"); off.width = CW; off.height = CH;
+      octx = off.getContext("2d"); img = octx.createImageData(CW, CH); buf = new Uint32Array(img.data.buffer);
+      aR = new Float32Array(CW * CH); aG = new Float32Array(CW * CH); aB = new Float32Array(CW * CH);
+    }
+
+    function draw() {
+      ensureBuf(); aR.fill(0); aG.fill(0); aB.fill(0);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const D = ext * 3.4, R0 = Math.min(CW, CH) * 0.43 * zoom, sc = R0 / ext;
+      const count = Math.min(N, shown | 0), slab = ext * 0.06, slice = mode === "slice";
+      let base = 0.6 * R0 * R0 / Math.max(1, count) * 34;
+      if (slice) base *= 7;
+      base = Math.min(base, 900);
+      const cx0 = CW / 2, cy0 = CH / 2;
+      for (let k = 0; k < count; k++) {
+        const x = pts[k * 4], y = pts[k * 4 + 1], z = pts[k * 4 + 2];
+        const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+        const z2 = z * cp - y1 * sp, d2 = z * sp + y1 * cp;
+        if (slice && Math.abs(d2) > slab) continue;
+        const f = D / (D + d2), px = (cx0 + x1 * sc * f) | 0, py = (cy0 - z2 * sc * f) | 0;
+        if (px < 0 || py < 0 || px >= CW || py >= CH) continue;
+        const i = py * CW + px, w = base * f * f;
+        if (pts[k * 4 + 3] > 0) { aR[i] += w; aG[i] += w * 0.5; aB[i] += w * 0.16; }
+        else { aR[i] += w * 0.16; aG[i] += w * 0.55; aB[i] += w; }
+      }
+      for (let i = 0, n4 = CW * CH; i < n4; i++) {
+        const r = LUT[Math.min(4095, aR[i] | 0)], g = LUT[Math.min(4095, aG[i] | 0)], b = LUT[Math.min(4095, aB[i] | 0)];
+        buf[i] = 0xff000000 | (b << 16) | (g << 8) | r;
+      }
+      octx.putImageData(img, 0, 0);
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+      ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, H);
+
+      // nucleus
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(W / 2, H / 2, 1.6, 0, TAU); ctx.fill();
+      // axis gizmo
+      const gx = W - 60, gy = 60, gl = 30;
+      for (const [ax, lab, col] of [[[1, 0, 0], "x", "#ff7b7b"], [[0, 1, 0], "y", "#7bff9b"], [[0, 0, 1], "z", "#7bb6ff"]]) {
+        const x1 = ax[0] * cy - ax[1] * sy, y1 = ax[0] * sy + ax[1] * cy, z2 = ax[2] * cp - y1 * sp;
+        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + x1 * gl, gy - z2 * gl); ctx.stroke();
+        text(lab, gx + x1 * (gl + 9), gy - z2 * (gl + 9) + 4, { color: col, size: 12, align: "center" });
+      }
+      // title
+      text(name(), 22, 44, { size: 30, weight: 300, color: "#fff" });
+      text(`n=${n}  l=${l}  m=${m}   ·   ${count.toLocaleString()} detections`, 24, 66, { size: 12.5, color: "#9aa6c0" });
+      // legend
+      ctx.fillStyle = "rgb(255,150,60)"; ctx.fillRect(24, 80, 10, 10); text("wave positive", 40, 89, { size: 12 });
+      ctx.fillStyle = "rgb(60,160,255)"; ctx.fillRect(130, 80, 10, 10); text("wave negative", 146, 89, { size: 12 });
+      // radial probability inset
+      const bw = Math.min(260, W * 0.4), bh = 96, bx = 18, by = H - bh - 20;
+      rrect(bx, by, bw, bh, 10); ctx.fillStyle = "rgba(10,12,20,.78)"; ctx.fill(); ctx.strokeStyle = "#262c3d"; ctx.stroke();
+      text("chance of being at distance r", bx + 10, by + 18, { size: 11.5, color: "#9aa6c0" });
+      const rShow = ext * 1.15, Bn = radial.length; let mx = 0;
+      for (let i = 0; i < Bn; i++) if (i / Bn * rM < rShow) mx = Math.max(mx, radial[i]);
+      ctx.beginPath(); ctx.moveTo(bx + 10, by + bh - 16);
+      for (let i = 0; i < Bn; i++) {
+        const r = (i + 0.5) / Bn * rM; if (r > rShow) break;
+        ctx.lineTo(bx + 10 + r / rShow * (bw - 20), by + bh - 16 - radial[i] / mx * (bh - 40));
+      }
+      ctx.lineTo(bx + bw - 10, by + bh - 16); ctx.closePath();
+      ctx.fillStyle = "rgba(157,140,255,.35)"; ctx.fill(); ctx.strokeStyle = "#b9adff"; ctx.stroke();
+      text(`0`, bx + 10, by + bh - 4, { size: 10, color: "#6f7a93" });
+      text(`${rShow.toFixed(0)} Bohr radii`, bx + bw - 10, by + bh - 4, { size: 10, color: "#6f7a93", align: "right" });
+    }
+
+    return {
+      id: "orbitals", tab: "Atomic orbitals", title: "Atomic Orbitals",
+      lede: `<p>An electron in an atom isn't a little planet on a track. It's a standing wave, and this cloud shows where you'd find it if you looked. Every dot is one measurement of the electron's position in a hydrogen atom.</p><p>Orange and blue mark the wave's sign. Where the two meet, the wave crosses zero and the electron is <i>never</i> found.</p>`,
+      weird: `<b>Why it's weird:</b> before you measure, the electron isn't at any one of these dots. It's spread across all of them at once. Each measurement picks one spot at random, with odds set by the cloud. Press <i>Watch it build</i> to see the pattern appear one detection at a time.`,
+      hint: "drag to rotate · scroll to zoom",
+      build(c) {
+        segN = UI.seg(c, "Shell n (energy level)", [1, 2, 3, 4, 5, 6].map((v) => [v, v]), n, setN);
+        segL = UI.seg(c, "Shape l", [], l, (v) => { l = v; m = 0; rebuildLM(); generate(); });
+        segM = UI.seg(c, "Orientation m", [], m, (v) => { m = v; generate(); });
+        rebuildLM();
+        UI.seg(c, "View", [["cloud", "Whole cloud"], ["slice", "Slice through middle"]], mode, (v) => { mode = v; updateReadout(); });
+        UI.slider(c, "Detections", 2000, MAXN, 1000, N, (v) => v.toLocaleString(), (v) => { N = v; building = false; shown = MAXN; });
+        UI.toggle(c, "Spin slowly", auto, (v) => { auto = v; });
+        UI.buttons(c, [
+          ["Watch it build", () => { shown = 1; building = true; }, "primary"],
+          ["Random orbital", () => { n = 2 + (Math.random() * 4 | 0); l = Math.random() * n | 0; m = Math.round((Math.random() * 2 - 1) * l); segN.set(n); rebuildLM(); generate(); }],
+        ]);
+        ro = UI.readout(c);
+        if (!pts) generate(); else updateReadout();
+      },
+      frame(dt) {
+        if (auto && !drag) yaw += dt * 0.25;
+        if (building) { shown = Math.max(shown + 3 * dt, shown * Math.exp(dt * 1.7)); if (shown >= N) { shown = MAXN; building = false; } }
+        draw();
+      },
+      down(x, y) { drag = { x, y }; },
+      move(x, y) { if (!drag) return; yaw += (x - drag.x) * 0.008; pitch = clamp(pitch + (y - drag.y) * 0.008, -1.5, 1.5); drag = { x, y }; },
+      up() { drag = null; },
+      wheel(dy) { zoom = clamp(zoom * Math.exp(-dy * 0.0012), 0.4, 4); },
+    };
+  })();
+
+  // =====================================================================
+  // 2. Spectrum: quantum jumps in hydrogen and the light they give off
+  // =====================================================================
+  const spectrum = (() => {
+    const NMAX = 7;
+    const SERIES = ["", "Lyman", "Balmer", "Paschen", "Brackett", "Pfund", "Humphreys"];
+    const lam = (u, d) => 91.1267 / (1 / (d * d) - 1 / (u * u));
+    const eV = (u, d) => 13.6057 * (1 / (d * d) - 1 / (u * u));
+    let lvl = 1, anim = null, timer = 0.6, auto = true, rate = 1.5, labels = true;
+    let photons = [], lines = {}, arrows = [], incoming = null, total = 0, ro;
+    let G = {};
+    function geo() {
+      G = { x0: 70, x1: Math.max(220, W * 0.36), top: 70, bot: H - 70, sx0: W * 0.45, sx1: W - 30, sy: H * 0.5 - 30, sh: 60 };
+      G.ex = (G.x0 + G.x1) / 2;
+    }
+    const yN = (k) => G.top + (G.bot - G.top) / k;
+    function lx(l) {
+      let f;
+      if (l < 380) f = 0.16 * clamp((l - 90) / 290, 0, 1);
+      else if (l <= 750) f = 0.16 + 0.52 * (l - 380) / 370;
+      else f = 0.68 + 0.32 * clamp(Math.log(l / 750) / Math.log(13000 / 750), 0, 1);
+      return G.sx0 + (G.sx1 - G.sx0) * f;
+    }
+    function colourName(l) {
+      if (l < 380) return "ultraviolet (invisible)"; if (l > 750) return "infrared (invisible)";
+      return l < 450 ? "violet" : l < 495 ? "blue-cyan" : l < 570 ? "green" : l < 590 ? "yellow" : l < 620 ? "orange" : "red";
+    }
+    function emit(from, to) {
+      const l = lam(from, to);
+      anim = { from, to, t: 0, dur: 0.3 };
+      const ey = yN(from);
+      photons.push({ x0: G.ex, y0: ey, x1: lx(l), y1: G.sy - 4, t: 0, l, key: `${from}-${to}` });
+      arrows.push({ from, to, age: 0, c: wl2rgb(l) });
+      if (ro) ro.textContent = `last jump   n=${from} → n=${to}\nphoton      ${l < 1000 ? l.toFixed(1) : (l / 1000).toFixed(2) + " µ"}m  (${eV(from, to).toFixed(2)} eV)\ncolour      ${colourName(l)}\nseries      ${SERIES[to]}\nphotons     ${total + 1}`;
+    }
+    function excite(to, byLight) {
+      if (byLight) incoming = { to, t: 0, l: lam(to, lvl), from: lvl };
+      else { anim = { from: lvl, to, t: 0, dur: 0.25 }; arrows.push({ from: lvl, to, age: 0, c: [220, 220, 230], up: true }); }
+    }
+    const life = () => 0.15 - Math.log(Math.random() + 1e-9) * 0.45;
+
+    function wiggle(x0, y0, x1, y1, head, l, c, alpha) {
+      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+      const hd = head * len, tail = Math.max(0, hd - 70), per = clamp(5 + l / 28, 5, 60);
+      ctx.beginPath();
+      for (let s = tail; s <= hd; s += 1.5) {
+        const o = Math.sin((s / per) * TAU) * 5 * Math.min(1, (s - tail) / 20);
+        const px = x0 + ux * s - uy * o, py = y0 + uy * s + ux * o;
+        s === tail ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = rgb(c, alpha); ctx.lineWidth = 2; ctx.shadowColor = rgb(c); ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
+    }
+
+    function draw() {
+      ctx.fillStyle = "#05060b"; ctx.fillRect(0, 0, W, H);
+      text("Hydrogen", G.x0 - 40, 40, { size: 22, weight: 300, color: "#fff" });
+      text("energy levels (squashed so they fit)", G.x0 - 40, 58, { size: 11.5, color: "#8a93a8" });
+      // ionization line
+      ctx.setLineDash([4, 5]); ctx.strokeStyle = "#3a4257"; ctx.beginPath(); ctx.moveTo(G.x0, G.top); ctx.lineTo(G.x1, G.top); ctx.stroke(); ctx.setLineDash([]);
+      text("0 eV · electron breaks free", G.x1 + 8, G.top + 4, { size: 10.5, color: "#6f7a93" });
+      for (let k = 1; k <= NMAX; k++) {
+        const y = yN(k), on = k === lvl && !anim;
+        ctx.strokeStyle = on ? "#9d8cff" : "#4a5370"; ctx.lineWidth = on ? 2.5 : 1.5;
+        ctx.beginPath(); ctx.moveTo(G.x0, y); ctx.lineTo(G.x1, y); ctx.stroke();
+        if (k <= 4 || k === NMAX) {
+          text(`n=${k}`, G.x0 - 8, y + 4, { size: 12, align: "right", color: on ? "#cfc6ff" : "#8a93a8" });
+          text(`${(-13.6057 / (k * k)).toFixed(2)} eV`, G.x1 + 8, y + 4, { size: 10.5, color: "#6f7a93" });
+        }
+      }
+      // transition arrows
+      for (const a of arrows) {
+        const al = Math.max(0, 1 - a.age / 1.6), xo = G.x0 + 30 + ((a.from * 7 + a.to * 13) % 9) * ((G.x1 - G.x0 - 60) / 9);
+        ctx.strokeStyle = rgb(a.c, al * 0.9); ctx.fillStyle = rgb(a.c, al * 0.9); ctx.lineWidth = 2;
+        const y0 = yN(a.from), y1 = yN(a.to);
+        ctx.beginPath(); ctx.moveTo(xo, y0); ctx.lineTo(xo, y1); ctx.stroke();
+        const dir = Math.sign(y1 - y0); ctx.beginPath(); ctx.moveTo(xo, y1); ctx.lineTo(xo - 5, y1 - dir * 9); ctx.lineTo(xo + 5, y1 - dir * 9); ctx.fill();
+      }
+      // electron
+      let ey = yN(lvl);
+      if (anim) ey = yN(anim.from) + (yN(anim.to) - yN(anim.from)) * ease(clamp(anim.t, 0, 1));
+      const g = ctx.createRadialGradient(G.ex, ey, 0, G.ex, ey, 18);
+      g.addColorStop(0, "rgba(220,210,255,1)"); g.addColorStop(0.3, "rgba(157,140,255,.6)"); g.addColorStop(1, "rgba(157,140,255,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(G.ex, ey, 18, 0, TAU); ctx.fill();
+      text("e⁻", G.ex + 12, ey - 10, { size: 11, color: "#cfc6ff" });
+      // incoming photon (absorption)
+      if (incoming) {
+        const c = wl2rgb(incoming.l), y = yN(incoming.from);
+        wiggle(-20, y - 60, G.ex, y, incoming.t, incoming.l, c, 1);
+      }
+      // spectrometer strip
+      const { sx0, sx1, sy, sh } = G;
+      text("Spectrometer", sx0, sy - 40, { size: 15, color: "#fff" });
+      text("each photon lands at its own wavelength", sx0, sy - 22, { size: 11.5, color: "#8a93a8" });
+      rrect(sx0 - 6, sy - 6, sx1 - sx0 + 12, sh + 12, 8); ctx.fillStyle = "#0a0c13"; ctx.fill(); ctx.strokeStyle = "#262c3d"; ctx.stroke();
+      const vx0 = lx(380), vx1 = lx(750);
+      const gr = ctx.createLinearGradient(vx0, 0, vx1, 0);
+      for (let i = 0; i <= 10; i++) { const l = 380 + 37 * i; gr.addColorStop(i / 10, rgb(wl2rgb(l), 0.13)); }
+      ctx.fillStyle = gr; ctx.fillRect(vx0, sy, vx1 - vx0, sh);
+      ctx.fillStyle = "rgba(150,120,255,.05)"; ctx.fillRect(sx0, sy, vx0 - sx0, sh);
+      ctx.fillStyle = "rgba(170,50,40,.07)"; ctx.fillRect(vx1, sy, sx1 - vx1, sh);
+      const yl = sy + sh + 18;
+      text("UV", (sx0 + vx0) / 2, yl, { size: 11, align: "center", color: "#8a93a8" });
+      text("visible light", (vx0 + vx1) / 2, yl, { size: 11, align: "center", color: "#8a93a8" });
+      text("infrared", (vx1 + sx1) / 2, yl, { size: 11, align: "center", color: "#8a93a8" });
+      for (const t of [100, 400, 500, 600, 700, 1000, 2000, 5000, 10000]) {
+        const x = lx(t); ctx.fillStyle = "#3a4257"; ctx.fillRect(x, sy + sh, 1, 5);
+        text(t >= 1000 ? `${t / 1000}µm` : `${t}`, x, yl + 15, { size: 9.5, align: "center", color: "#5d6680", mono: true });
+      }
+      for (const k in lines) {
+        const L = lines[k], x = lx(L.l), a = 1 - Math.exp(-L.n / 3), c = wl2rgb(L.l);
+        ctx.shadowColor = rgb(c); ctx.shadowBlur = 14 * a; ctx.fillStyle = rgb(c, a); ctx.fillRect(x - 1.5, sy, 3, sh); ctx.shadowBlur = 0;
+        if (labels) text(L.l < 1000 ? `${L.l.toFixed(0)}` : `${(L.l / 1000).toFixed(1)}µ`, x, sy - 8 - (L.row || 0) * 11, { size: 9.5, align: "center", color: rgb(c, Math.max(0.5, a)), mono: true });
+      }
+      // photons in flight
+      for (const p of photons) wiggle(p.x0, p.y0, p.x1, p.y1, p.t, p.l, wl2rgb(p.l), 1);
+      // counts by series
+      const by = sy + sh + 70; let i = 0;
+      for (const s of [1, 2, 3]) {
+        let cnt = 0; for (const k in lines) if (lines[k].to === s) cnt += lines[k].n;
+        text(`${SERIES[s]} (→ n=${s})`, sx0 + i * 150, by, { size: 12, color: "#c9d1e4" });
+        text(`${cnt} photons · ${s === 1 ? "UV" : s === 2 ? "visible" : "IR"}`, sx0 + i * 150, by + 16, { size: 11, color: "#6f7a93" });
+        i++;
+      }
+    }
+
+    return {
+      id: "spectrum", tab: "Quantum jumps", title: "Quantum Jumps",
+      lede: `<p>An electron in an atom can only have certain energies. It can never sit in between. When it drops from a higher level to a lower one, it throws out a single photon carrying exactly the energy difference.</p><p>Each drop always gives the same colour, so every element has its own barcode of light. That's how we know what stars are made of.</p>`,
+      weird: `<b>Why it's weird:</b> the jump doesn't happen gradually; the electron is on one level and then on the other. <i>When</i> it jumps is pure chance: nothing in the universe decides it ahead of time. Click a higher level to fire a photon of exactly the right colour at it, or a lower one to push it down early (stimulated emission, how lasers work).`,
+      hint: "click a level to make the electron jump",
+      build(c) {
+        UI.toggle(c, "Hot gas: keep bumping the electron up", auto, (v) => { auto = v; });
+        UI.slider(c, "Speed", 0.3, 12, 0.1, rate, (v) => `${v.toFixed(1)}×`, (v) => { rate = v; });
+        UI.toggle(c, "Label the lines", labels, (v) => { labels = v; });
+        UI.buttons(c, [["Clear spectrum", () => { lines = {}; total = 0; }]]);
+        ro = UI.readout(c); ro.textContent = "Waiting for the first jump…";
+      },
+      resize: geo,
+      frame(dt) {
+        geo();
+        const sdt = dt * rate;
+        for (const p of photons) p.t += sdt * 1.1;
+        photons = photons.filter((p) => {
+          if (p.t < 1) return true;
+          const k = p.key, L = lines[k] || (lines[k] = { l: p.l, n: 0, to: +k.split("-")[1] });
+          if (!L.n) { // stagger labels of neighbouring lines
+            const xs = Object.values(lines).filter((o) => o !== L && Math.abs(lx(o.l) - lx(L.l)) < 22);
+            L.row = xs.length ? Math.max(...xs.map((o) => o.row || 0)) + 1 : 0;
+          }
+          L.n++; total++; return false;
+        });
+        for (const a of arrows) a.age += dt;
+        arrows = arrows.filter((a) => a.age < 1.6);
+        if (incoming) { incoming.t += sdt * 1.6; if (incoming.t >= 1) { const to = incoming.to; incoming = null; anim = { from: lvl, to, t: 0, dur: 0.25 }; arrows.push({ from: lvl, to, age: 0, c: wl2rgb(lam(to, lvl)) }); } }
+        else if (anim) { anim.t += sdt / anim.dur; if (anim.t >= 1) { lvl = anim.to; anim = null; timer = life(); } }
+        else if (lvl > 1) { timer -= sdt; if (timer <= 0) emit(lvl, 1 + (Math.random() * (lvl - 1) | 0)); }
+        else if (auto) { timer -= sdt; if (timer <= 0) excite(2 + (Math.random() * (NMAX - 1) | 0), false); }
+        draw();
+      },
+      down(x, y) {
+        if (anim || incoming || x > G.x1 + 60) return;
+        let best = 0, bd = 16;
+        for (let k = 1; k <= NMAX; k++) { const d = Math.abs(y - yN(k)); if (d < bd) { bd = d; best = k; } }
+        if (!best || best === lvl) return;
+        if (best > lvl) excite(best, true); else emit(lvl, best);
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 3. Double slit, one particle at a time
+  // =====================================================================
+  const slit = (() => {
+    const KINDS = [
+      { id: "electron", name: "Electrons", col: [124, 196, 255] },
+      { id: "photon", name: "Photons", col: [255, 209, 102] },
+      { id: "c60", name: "Buckyballs (C₆₀)", col: [255, 143, 171] },
+    ];
+    let lam = 14, d = 80, a = 10, obs = false, rate = 25, kind = 0, theory = false;
+    let G = {}, P, P1, P2, cdf, cdf1, cdf2, rows = 0, hits = null, hctx, hist, total = 0, flyers = [], acc = 0, flash = [0, 0], ro, dirty = true;
+    function geo() { G = { gx: W * 0.06, bx: W * 0.33, sx: W * 0.7, hx0: W * 0.7 + 16, hx1: W - 18, cy: H / 2 }; }
+    function makeCdf(p) { const c = new Float64Array(p.length + 1); for (let i = 0; i < p.length; i++) c[i + 1] = c[i] + p[i]; for (let i = 0; i <= p.length; i++) c[i] /= c[p.length]; return c; }
+    function sample(c) { const u = Math.random(); let lo = 0, hi = c.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (c[mid] < u) lo = mid; else hi = mid; } return (lo + Math.random()) * 2; }
+    function compute() {
+      geo();
+      const Lz = G.sx - G.bx, k = TAU / lam, M = 24; rows = Math.ceil(H / 2);
+      P = new Float64Array(rows); P1 = new Float64Array(rows); P2 = new Float64Array(rows);
+      for (let r = 0; r < rows; r++) {
+        const y = r * 2 + 1; const A = [[0, 0], [0, 0]];
+        for (let s = 0; s < 2; s++) {
+          const c = G.cy + (s ? d / 2 : -d / 2);
+          for (let j = 0; j < M; j++) {
+            const ys = c + ((j + 0.5) / M - 0.5) * a, dy = y - ys, rr = Math.sqrt(Lz * Lz + dy * dy), amp = Lz / rr / Math.sqrt(rr);
+            A[s][0] += amp * Math.cos(k * rr); A[s][1] += amp * Math.sin(k * rr);
+          }
+        }
+        P[r] = (A[0][0] + A[1][0]) ** 2 + (A[0][1] + A[1][1]) ** 2;
+        P1[r] = A[0][0] ** 2 + A[0][1] ** 2; P2[r] = A[1][0] ** 2 + A[1][1] ** 2;
+      }
+      cdf = makeCdf(P); cdf1 = makeCdf(P1); cdf2 = makeCdf(P2);
+      clear(); dirty = false;
+    }
+    function clear() {
+      hits = document.createElement("canvas"); hits.width = Math.max(1, W * DPR); hits.height = Math.max(1, H * DPR);
+      hctx = hits.getContext("2d"); hctx.scale(DPR, DPR);
+      hist = new Float64Array(Math.ceil(H / 4) + 1); total = 0; flyers = [];
+    }
+    function land(y) {
+      const c = KINDS[kind].col;
+      hctx.fillStyle = rgb(c, 0.85); hctx.beginPath(); hctx.arc(G.sx - 10 + Math.random() * 20, y, 1.3, 0, TAU); hctx.fill();
+      hist[(y / 4) | 0]++; total++;
+    }
+    function launch(instant) {
+      let s = -1, y;
+      if (obs) { s = Math.random() < 0.5 ? 0 : 1; y = sample(s ? cdf2 : cdf1); } else y = sample(cdf);
+      if (instant) { land(y); if (s >= 0) flash[s] = Math.max(flash[s], 0.3); } else flyers.push({ t: 0, y, s, flashed: false });
+    }
+    function draw() {
+      const { gx, bx, sx, hx0, hx1, cy } = G, col = KINDS[kind].col;
+      ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+      // waves in flight
+      const al = clamp(6 / rate, 0.05, 0.55);
+      ctx.lineWidth = 1.5;
+      for (const f of flyers) {
+        if (f.t < 0.45) {
+          const r = f.t / 0.45 * (bx - gx); ctx.strokeStyle = rgb(col, al);
+          ctx.beginPath(); ctx.arc(gx, cy, r, -0.9, 0.9); ctx.stroke();
+        } else {
+          const r = (f.t - 0.45) / 0.55 * (sx - bx); ctx.strokeStyle = rgb(col, al * 0.9);
+          for (let s = 0; s < 2; s++) {
+            if (f.s >= 0 && f.s !== s) continue;
+            ctx.beginPath(); ctx.arc(bx, cy + (s ? d / 2 : -d / 2), r, -1.35, 1.35); ctx.stroke();
+          }
+        }
+      }
+      // gun
+      rrect(gx - 26, cy - 14, 30, 28, 6); ctx.fillStyle = "#1b2030"; ctx.fill(); ctx.strokeStyle = "#3a4257"; ctx.stroke();
+      ctx.fillStyle = rgb(col); ctx.shadowColor = rgb(col); ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(gx + 4, cy, 3, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+      text("source", gx - 11, cy + 32, { size: 11, align: "center", color: "#6f7a93" });
+      // barrier
+      ctx.fillStyle = "#2a3040";
+      const s0 = cy - d / 2, s1 = cy + d / 2;
+      ctx.fillRect(bx - 4, 0, 8, s0 - a / 2); ctx.fillRect(bx - 4, s0 + a / 2, 8, s1 - s0 - a); ctx.fillRect(bx - 4, s1 + a / 2, 8, H - s1 - a / 2);
+      if (obs) {
+        for (let s = 0; s < 2; s++) {
+          const y = s ? s1 : s0, f = flash[s];
+          rrect(bx + 8, y - 9, 22, 18, 5); ctx.fillStyle = `rgba(${80 + 175 * f | 0},${60 + 160 * f | 0},40,1)`; ctx.fill();
+          ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(bx + 19, y, 3.5, 0, TAU); ctx.fill();
+        }
+        text("which-slit detectors ON", bx, 22, { size: 12, align: "center", color: "#ffb347" });
+      }
+      // screen
+      ctx.fillStyle = "#0c0f18"; ctx.fillRect(sx - 12, 0, 24, H);
+      ctx.drawImage(hits, 0, 0, W, H);
+      ctx.strokeStyle = "#262c3d"; ctx.strokeRect(sx - 12, -1, 24, H + 2);
+      // histogram + theory
+      const nb = hist.length, Pt = obs ? null : P;
+      let sum = 0; for (let r = 0; r < rows; r++) sum += obs ? P1[r] + P2[r] : Pt[r];
+      const exp = new Float64Array(nb); let mx = 1;
+      for (let r = 0; r < rows; r++) exp[(r / 2) | 0] += (obs ? P1[r] + P2[r] : Pt[r]) / sum * total;
+      for (let b = 0; b < nb; b++) mx = Math.max(mx, hist[b], theory ? exp[b] : 0);
+      const span = hx1 - hx0;
+      ctx.fillStyle = rgb(col, 0.55);
+      for (let b = 0; b < nb; b++) if (hist[b]) ctx.fillRect(hx0, b * 4, hist[b] / mx * span, 3.2);
+      if (theory && total > 0) {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.beginPath();
+        for (let b = 0; b < nb; b++) { const x = hx0 + exp[b] / mx * span; b ? ctx.lineTo(x, b * 4 + 2) : ctx.moveTo(x, b * 4 + 2); }
+        ctx.stroke();
+      }
+      text(`${total.toLocaleString()} ${KINDS[kind].name.toLowerCase()}`, 22, 40, { size: 24, weight: 300, color: "#fff" });
+      text("sent one at a time", 22, 60, { size: 12, color: "#8a93a8" });
+      text("screen", sx, H - 12, { size: 11, align: "center", color: "#6f7a93" });
+      text("tally", (hx0 + hx1) / 2, H - 12, { size: 11, align: "center", color: "#6f7a93" });
+    }
+    return {
+      id: "slit", tab: "Double slit", title: "The Double Slit",
+      lede: `<p>Fire particles at a wall with two narrow slits, <i>one at a time</i>. Each one lands as a single dot on the screen. A particle should go through one slit or the other, so you'd expect two stripes.</p><p>Instead, after a few hundred dots, a pattern of many stripes appears: the interference pattern of a wave that went through <i>both</i> slits and overlapped with itself.</p>`,
+      weird: `<b>Why it's weird:</b> turn on the which-slit detectors. The moment anything records which slit each particle used, the stripes vanish and you get plain lumps. It's been done with electrons, photons, and molecules of 60 carbon atoms (2,000 atoms in later experiments).`,
+      hint: "",
+      build(c) {
+        UI.seg(c, "Particles", KINDS.map((k, i) => [i, k.name]), kind, (v) => { kind = v; compute(); });
+        UI.toggle(c, "Which-slit detectors (watch each particle)", obs, (v) => { obs = v; clear(); });
+        UI.slider(c, "Rate", 0, 3, 0.01, Math.log10(rate), (v) => `${Math.round(10 ** v)} / s`, (v) => { rate = 10 ** v; });
+        UI.slider(c, "Wavelength", 6, 30, 1, lam, (v) => `${v}`, (v) => { lam = v; dirty = true; });
+        UI.slider(c, "Slit spacing", 20, 200, 2, d, (v) => `${v}`, (v) => { d = v; dirty = true; });
+        UI.slider(c, "Slit width", 2, 40, 1, a, (v) => `${v}`, (v) => { a = v; dirty = true; });
+        UI.toggle(c, "Show the prediction curve", theory, (v) => { theory = v; });
+        UI.buttons(c, [["Clear screen", clear], ["Fire 5,000 at once", () => { for (let i = 0; i < 5000; i++) launch(true); }]]);
+        ro = UI.readout(c);
+        ro.textContent = "Heavier particles have shorter wavelengths\n(λ = h / momentum), so their stripes are\nfiner. Buckyball fringes are tiny in real\nlife; here every slider is scaled to be seen.";
+      },
+      resize() { dirty = true; },
+      frame(dt) {
+        if (dirty || !hits) compute();
+        for (let s = 0; s < 2; s++) flash[s] = Math.max(0, flash[s] - dt * 3);
+        acc += rate * dt;
+        const instant = rate > 150;
+        while (acc >= 1) { acc--; launch(instant); }
+        for (const f of flyers) {
+          f.t += dt / 1.1;
+          if (f.s >= 0 && !f.flashed && f.t > 0.45) { f.flashed = true; flash[f.s] = 1; }
+        }
+        flyers = flyers.filter((f) => { if (f.t >= 1) { land(f.y); return false; } return true; });
+        draw();
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 4. Tunneling: a 1D wave packet (split-step Schrödinger solver)
+  // =====================================================================
+  const tunnel = (() => {
+    const N = 1024, L = 240, dx = L / N, dt = 0.02;
+    const X = new Float64Array(N), K2 = new Float64Array(N);
+    for (let i = 0; i < N; i++) { X[i] = -L / 2 + i * dx; const k = (i < N / 2 ? i : i - N) * TAU / L; K2[i] = k * k; }
+    const re = new Float64Array(N), im = new Float64Array(N), V = new Float64Array(N);
+    const vr = new Float64Array(N), vi = new Float64Array(N), kr = new Float64Array(N), ki = new Float64Array(N), damp = new Float64Array(N), hard = new Uint8Array(N);
+    for (let i = 0; i < N; i++) { const kk = K2[i] * dt / 2; kr[i] = Math.cos(kk); ki[i] = -Math.sin(kk); const s = clamp((Math.abs(X[i]) - 100) / 20, 0, 1); damp[i] = Math.exp(-3 * s * s * dt); }
+    const PRE = {
+      barrier: { name: "Barrier", k0: 2, sig: 5, vm: 1.15, bw: 1.6, x0: -35, view: [-75, 75] },
+      thick: { name: "Thick wall", k0: 2, sig: 5, vm: 1.15, bw: 6, x0: -35, view: [-75, 75] },
+      step: { name: "Cliff (step)", k0: 2, sig: 5, vm: 0.7, bw: 0, x0: -35, view: [-75, 75] },
+      double: { name: "Double barrier", k0: 1.6, sig: 8, vm: 1.6, bw: 0.7, x0: -45, view: [-75, 75] },
+      box: { name: "Particle in a box", k0: 3, sig: 1.6, vm: 0, bw: 0, x0: -6, view: [-17, 17] },
+      harmonic: { name: "Spring (harmonic)", k0: 0, sig: 1.83, vm: 0, bw: 0, x0: -30, view: [-45, 45] },
+      free: { name: "Free particle", k0: 1.2, sig: 1.5, vm: 0, bw: 0, x0: -30, view: [-75, 75] },
+    };
+    let pre = "barrier", k0 = 2, sig = 5, vm = 1.15, bw = 1.6, speed = 6, showRI = false, carpetOn = true;
+    let Eref = 2, initPeak = 1, vw = [-75, 75], msg = null, ro, frameN = 0, carpet = null, cctx, rowImg = null;
+    let sliders = {};
+
+    function setup() {
+      const p = PRE[pre]; vw = p.view;
+      const E = k0 * k0 / 2; Eref = Math.max(E, 0.3);
+      hard.fill(0);
+      for (let i = 0; i < N; i++) {
+        const x = X[i]; let v = 0;
+        if (pre === "barrier" || pre === "thick") v = x >= 0 && x <= bw ? vm * E : 0;
+        else if (pre === "step") v = x >= 0 ? vm * E : 0;
+        else if (pre === "double") v = (x >= -3 - bw && x <= -3) || (x >= 3 && x <= 3 + bw) ? vm * E : 0;
+        else if (pre === "harmonic") v = 0.5 * 0.15 * 0.15 * x * x;
+        else if (pre === "box") { if (Math.abs(x) > 15) hard[i] = 1; }
+        V[i] = v; vr[i] = Math.cos(v * dt / 2); vi[i] = -Math.sin(v * dt / 2);
+      }
+      if (pre === "harmonic") Eref = 0.5 * 0.0225 * p.x0 * p.x0;
+      packet(p.x0, sig, k0);
+      initPeak = 0; for (let i = 0; i < N; i++) initPeak = Math.max(initPeak, re[i] * re[i] + im[i] * im[i]);
+      msg = null; if (carpet) cctx.clearRect(0, 0, carpet.width, carpet.height);
+    }
+    function packet(x0, s, k) {
+      let tot = 0;
+      for (let i = 0; i < N; i++) {
+        const x = X[i], a = hard[i] ? 0 : Math.exp(-((x - x0) ** 2) / (4 * s * s));
+        re[i] = a * Math.cos(k * x); im[i] = a * Math.sin(k * x); tot += a * a * dx;
+      }
+      const f = 1 / Math.sqrt(tot); for (let i = 0; i < N; i++) { re[i] *= f; im[i] *= f; }
+    }
+    function step() {
+      for (let i = 0; i < N; i++) { const r = re[i] * vr[i] - im[i] * vi[i]; im[i] = re[i] * vi[i] + im[i] * vr[i]; re[i] = r; }
+      fft(re, im, false);
+      for (let i = 0; i < N; i++) { const r = re[i] * kr[i] - im[i] * ki[i]; im[i] = re[i] * ki[i] + im[i] * kr[i]; re[i] = r; }
+      fft(re, im, true);
+      for (let i = 0; i < N; i++) {
+        const r = re[i] * vr[i] - im[i] * vi[i], m = re[i] * vi[i] + im[i] * vr[i], dm = hard[i] ? 0 : damp[i];
+        re[i] = r * dm; im[i] = m * dm;
+      }
+    }
+    function measure() {
+      let tot = 0; for (let i = 0; i < N; i++) tot += re[i] * re[i] + im[i] * im[i];
+      let u = Math.random() * tot, j = 0;
+      for (; j < N - 1; j++) { u -= re[j] * re[j] + im[j] * im[j]; if (u <= 0) break; }
+      const xm = X[j]; packet(xm, 0.45, 0);
+      msg = { x: xm, t: 2.5 };
+    }
+    const toPx = (x) => (x - vw[0]) / (vw[1] - vw[0]) * W;
+    const idx = (x) => clamp(Math.round((x + L / 2) / dx), 0, N - 1);
+
+    function readout() {
+      if (!ro) return;
+      let left = 0, right = 0, tot = 0, mean = 0;
+      const edge = pre === "barrier" || pre === "thick" ? bw : pre === "double" ? 3 + bw : 0;
+      for (let i = 0; i < N; i++) {
+        const p = (re[i] * re[i] + im[i] * im[i]) * dx; tot += p; mean += p * X[i];
+        if (X[i] < 0) left += p; else if (X[i] > edge) right += p;
+      }
+      // Everything has drifted off into the absorbing edges: fire a fresh packet.
+      if (tot < 0.03 && pre !== "box" && pre !== "harmonic") { setup(); return; }
+      const pc = (v) => `${(v * 100).toFixed(1).padStart(5)} %`;
+      if (pre === "box" || pre === "harmonic") ro.textContent = `average position  ${(mean / Math.max(tot, 1e-9)).toFixed(2)}\npacket energy     ${Eref.toFixed(2)}`;
+      else ro.textContent = `bounced back   ${pc(left)}\ngot through    ${pc(right)}\nleft the view  ${pc(Math.max(0, 1 - tot))}\npacket energy  ${(k0 * k0 / 2).toFixed(2)}  ·  wall ${(vm * k0 * k0 / 2).toFixed(2)}`;
+    }
+
+    function draw() {
+      ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+      const top = 80, base = carpetOn ? H * 0.56 : H - 50, ph = base - top;
+      const vS = 0.55 * ph / Eref, pS = 0.8 * ph / initPeak;
+      // potential
+      ctx.fillStyle = "rgba(160,170,200,.12)"; ctx.strokeStyle = "rgba(190,200,230,.6)"; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, base);
+      for (let px = 0; px <= W; px += 1) {
+        const i = idx(vw[0] + px / W * (vw[1] - vw[0]));
+        const h = hard[i] ? ph + 40 : Math.min(V[i] * vS, ph + 40);
+        ctx.lineTo(px, base - h);
+      }
+      ctx.lineTo(W, base); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // energy line
+      if (pre !== "box" && pre !== "free") {
+        const ey = base - Eref * vS; ctx.setLineDash([5, 6]); ctx.strokeStyle = "rgba(255,209,102,.6)";
+        ctx.beginPath(); ctx.moveTo(0, ey); ctx.lineTo(W, ey); ctx.stroke(); ctx.setLineDash([]);
+        text("particle's energy", 10, ey - 6, { size: 11, color: "rgba(255,209,102,.85)" });
+      }
+      // |psi|^2 coloured by phase
+      for (let px = 0; px < W; px++) {
+        const i = idx(vw[0] + (px + 0.5) / W * (vw[1] - vw[0]));
+        const p = re[i] * re[i] + im[i] * im[i], h = Math.min(p * pS, ph + 30);
+        if (h < 0.3) continue;
+        ctx.fillStyle = PH_CSS[phaseIdx(re[i], im[i])]; ctx.fillRect(px, base - h, 1.2, h);
+      }
+      ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1.2; ctx.beginPath();
+      for (let px = 0; px <= W; px += 2) {
+        const i = idx(vw[0] + px / W * (vw[1] - vw[0])), p = re[i] * re[i] + im[i] * im[i];
+        const y = base - Math.min(p * pS, ph + 30); px ? ctx.lineTo(px, y) : ctx.moveTo(px, y);
+      }
+      ctx.stroke();
+      if (showRI) {
+        const aS = 0.4 * ph / Math.sqrt(initPeak), mid = top + ph * 0.45;
+        for (const [arr, col] of [[re, "rgba(94,231,255,.8)"], [im, "rgba(255,107,157,.8)"]]) {
+          ctx.strokeStyle = col; ctx.beginPath();
+          for (let px = 0; px <= W; px += 1) { const i = idx(vw[0] + px / W * (vw[1] - vw[0])); const y = mid - arr[i] * aS; px ? ctx.lineTo(px, y) : ctx.moveTo(px, y); }
+          ctx.stroke();
+        }
+        text("real part", W - 150, 26, { size: 11, color: "rgba(94,231,255,.9)" });
+        text("imaginary part", W - 90, 26, { size: 11, color: "rgba(255,107,157,.9)" });
+      }
+      ctx.strokeStyle = "#2a3040"; ctx.beginPath(); ctx.moveTo(0, base + 0.5); ctx.lineTo(W, base + 0.5); ctx.stroke();
+      if (msg) {
+        const x = toPx(msg.x), a = Math.min(1, msg.t);
+        ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(x, top - 10); ctx.lineTo(x, base); ctx.stroke(); ctx.setLineDash([]);
+        text(`measured: found at x = ${msg.x.toFixed(1)}`, clamp(x, 120, W - 120), top - 16, { size: 13, align: "center", color: `rgba(255,255,255,${a})` });
+      }
+      text(PRE[pre].name, 20, 36, { size: 24, weight: 300, color: "#fff" });
+      text("height = chance of finding the particle there · colour = the wave's phase", 20, 56, { size: 12, color: "#8a93a8" });
+      // space-time carpet
+      if (carpetOn) {
+        const ctop = base + 22, ch = Math.max(10, H - ctop - 14), cw = Math.max(1, Math.round(W));
+        if (!carpet || carpet.width !== cw || carpet.height !== Math.round(ch)) {
+          carpet = document.createElement("canvas"); carpet.width = cw; carpet.height = Math.round(ch); cctx = carpet.getContext("2d");
+          rowImg = cctx.createImageData(cw, 1);
+        }
+        cctx.drawImage(carpet, 0, 1);
+        const d = rowImg.data;
+        for (let px = 0; px < cw; px++) {
+          const i = idx(vw[0] + (px + 0.5) / cw * (vw[1] - vw[0])), p = re[i] * re[i] + im[i] * im[i];
+          const b = Math.min(1, Math.pow(p / initPeak * 1.6, 0.55)), c = PH[phaseIdx(re[i], im[i])];
+          d[px * 4] = c[0] * b; d[px * 4 + 1] = c[1] * b; d[px * 4 + 2] = c[2] * b; d[px * 4 + 3] = 255;
+        }
+        cctx.putImageData(rowImg, 0, 0);
+        ctx.drawImage(carpet, 0, ctop, W, ch);
+        text("history: now at the top, older below ↓", 10, ctop - 6, { size: 11, color: "#6f7a93" });
+      }
+    }
+    function applyPreset(k) {
+      pre = k; const p = PRE[k]; k0 = p.k0; sig = p.sig; vm = p.vm; bw = p.bw;
+      sliders.k0 && sliders.k0.set(k0); sliders.sig && sliders.sig.set(sig); sliders.vm && sliders.vm.set(vm); sliders.bw && sliders.bw.set(bw);
+      setup();
+    }
+    return {
+      id: "tunnel", tab: "Tunneling", title: "Quantum Tunneling",
+      lede: `<p>This is the Schrödinger equation solved live for one particle moving along a line. A ball rolling at a hill it can't climb always rolls back. A quantum particle is a wave, and part of the wave leaks into the hill and out the far side.</p><p>The particle then has some chance of being found on the far side, even though it never had enough energy to get over.</p>`,
+      weird: `<b>Why it's weird:</b> tunneling is why the Sun shines (protons tunnel close enough to fuse), why some atoms are radioactive, and how flash memory stores your files. Try <i>Measure</i>: the spread-out wave collapses to one spot, then spreads again faster than before. Pinning down where it is scrambles how fast it's going.`,
+      hint: "",
+      build(c) {
+        UI.seg(c, "Setup", Object.entries(PRE).map(([k, p]) => [k, p.name]), pre, applyPreset);
+        sliders.k0 = UI.slider(c, "Particle energy", 0, 4, 0.05, k0, (v) => (v * v / 2).toFixed(2), (v) => { k0 = v; setup(); });
+        sliders.vm = UI.slider(c, "Wall height (× energy)", 0, 3, 0.05, vm, (v) => `${v.toFixed(2)}×`, (v) => { vm = v; setup(); });
+        sliders.bw = UI.slider(c, "Wall thickness", 0, 10, 0.1, bw, (v) => v.toFixed(1), (v) => { bw = v; setup(); });
+        sliders.sig = UI.slider(c, "Packet width", 0.5, 12, 0.1, sig, (v) => v.toFixed(1), (v) => { sig = v; setup(); });
+        UI.slider(c, "Sim speed", 1, 40, 1, speed, (v) => `${v}`, (v) => { speed = v; });
+        UI.toggle(c, "Show real and imaginary parts", showRI, (v) => { showRI = v; });
+        UI.toggle(c, "Show history (space-time picture)", carpetOn, (v) => { carpetOn = v; });
+        UI.buttons(c, [["Fire again", setup, "primary"], ["Measure position", measure]]);
+        ro = UI.readout(c);
+        setup();
+      },
+      resize() { carpet = null; },
+      frame(dt) {
+        for (let s = 0; s < speed; s++) step();
+        if (msg) { msg.t -= dt; if (msg.t <= 0) msg = null; }
+        if (++frameN % 6 === 0) readout();
+        draw();
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 5. Uncertainty: squeezing a wave packet in x widens it in momentum
+  // =====================================================================
+  const uncert = (() => {
+    const N = 1024, L = 160, dx = L / N;
+    const X = new Float64Array(N), KK = new Float64Array(N);
+    for (let i = 0; i < N; i++) { X[i] = -L / 2 + i * dx; KK[i] = (i < N / 2 ? i : i - N) * TAU / L; }
+    const fr = new Float64Array(N), fi = new Float64Array(N), re = new Float64Array(N), im = new Float64Array(N);
+    let shape = "gauss", w = 2, k0 = 1.5, play = false, t = 0, sk = 0, sx = 0, ro, frameN = 0;
+    function build() {
+      for (let i = 0; i < N; i++) {
+        const x = X[i]; let a;
+        if (shape === "gauss") a = Math.exp(-x * x / (4 * w * w));
+        else if (shape === "box") a = Math.abs(x) < w * Math.sqrt(3) ? 1 : 0;
+        else { const s = w / 2.5; a = Math.exp(-((x - w) ** 2) / (4 * s * s)) + Math.exp(-((x + w) ** 2) / (4 * s * s)); }
+        fr[i] = a * Math.cos(k0 * x); fi[i] = a * Math.sin(k0 * x);
+      }
+      let tot = 0; for (let i = 0; i < N; i++) tot += (fr[i] ** 2 + fi[i] ** 2) * dx;
+      const f = 1 / Math.sqrt(tot); for (let i = 0; i < N; i++) { fr[i] *= f; fi[i] *= f; }
+      fft(fr, fi, false);
+      let s = 0, m1 = 0, m2 = 0;
+      for (let i = 0; i < N; i++) { const p = fr[i] ** 2 + fi[i] ** 2; s += p; m1 += p * KK[i]; m2 += p * KK[i] * KK[i]; }
+      m1 /= s; sk = Math.sqrt(Math.max(0, m2 / s - m1 * m1));
+      t = 0; evolve();
+    }
+    function evolve() {
+      for (let i = 0; i < N; i++) { const a = -KK[i] * KK[i] / 2 * t, c = Math.cos(a), s = Math.sin(a); re[i] = fr[i] * c - fi[i] * s; im[i] = fr[i] * s + fi[i] * c; }
+      fft(re, im, true);
+      let s = 0, m1 = 0, m2 = 0;
+      for (let i = 0; i < N; i++) { const p = re[i] ** 2 + im[i] ** 2; s += p; m1 += p * X[i]; m2 += p * X[i] * X[i]; }
+      m1 /= s; sx = Math.sqrt(Math.max(0, m2 / s - m1 * m1));
+    }
+    function draw() {
+      ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+      const xr = [-40, 40], kr = [-8, 8], pad = 24;
+      const a0 = 70, a1 = H * 0.34, b0 = H * 0.38, b1 = H * 0.62, c0 = H * 0.7, c1 = H - 36;
+      const xp = (x) => pad + (x - xr[0]) / (xr[1] - xr[0]) * (W - 2 * pad);
+      const kp = (k) => pad + (k - kr[0]) / (kr[1] - kr[0]) * (W - 2 * pad);
+      // component waves
+      text("made of waves like these…", pad, a0 - 8, { size: 12, color: "#8a93a8" });
+      let mxF = 0; for (let i = 0; i < N; i++) mxF = Math.max(mxF, Math.hypot(fr[i], fi[i]));
+      const ks = [-2, -1, 0, 1, 2].map((j) => k0 + j * Math.max(sk, 0.05) * 0.9);
+      const rowH = (a1 - a0) / ks.length;
+      ks.forEach((k, j) => {
+        const ii = ((Math.round(k / (TAU / L)) % N) + N) % N, amp = Math.hypot(fr[ii], fi[ii]) / mxF, ph = Math.atan2(fi[ii], fr[ii]);
+        const yc = a0 + rowH * (j + 0.5);
+        ctx.strokeStyle = `rgba(157,140,255,${0.15 + 0.75 * amp})`; ctx.lineWidth = 1.2; ctx.beginPath();
+        for (let px = pad; px <= W - pad; px += 2) {
+          const x = xr[0] + (px - pad) / (W - 2 * pad) * (xr[1] - xr[0]);
+          const y = yc - Math.cos(k * x - k * k / 2 * t + ph) * rowH * 0.38 * amp;
+          px === pad ? ctx.moveTo(px, y) : ctx.lineTo(px, y);
+        }
+        ctx.stroke();
+      });
+      // position space
+      let mx = 0; for (let i = 0; i < N; i++) mx = Math.max(mx, re[i] ** 2 + im[i] ** 2);
+      const pS = (b1 - b0 - 10) / Math.max(mx, 1e-9);
+      text("…add up to this: where the particle might be (position)", pad, b0 - 8, { size: 12, color: "#c9d1e4" });
+      for (let px = pad; px < W - pad; px++) {
+        const x = xr[0] + (px - pad) / (W - 2 * pad) * (xr[1] - xr[0]), i = clamp(Math.round((x + L / 2) / dx), 0, N - 1);
+        const p = re[i] ** 2 + im[i] ** 2, h = p * pS; if (h < 0.3) continue;
+        ctx.fillStyle = PH_CSS[phaseIdx(re[i], im[i])]; ctx.fillRect(px, b1 - h, 1.2, h);
+      }
+      ctx.strokeStyle = "#2a3040"; ctx.beginPath(); ctx.moveTo(pad, b1 + 0.5); ctx.lineTo(W - pad, b1 + 0.5); ctx.stroke();
+      // momentum space
+      text("how fast it might be going (momentum)", pad, c0 - 8, { size: 12, color: "#c9d1e4" });
+      let mk = 0; for (let i = 0; i < N; i++) mk = Math.max(mk, fr[i] ** 2 + fi[i] ** 2);
+      const kS = (c1 - c0 - 10) / mk, step = TAU / L;
+      for (let i = 0; i < N; i++) {
+        const k = KK[i]; if (k < kr[0] || k > kr[1]) continue;
+        const h = (fr[i] ** 2 + fi[i] ** 2) * kS, x = kp(k), wpx = Math.max(1, kp(k + step) - x);
+        ctx.fillStyle = PH_CSS[phaseIdx(fr[i], fi[i])]; ctx.fillRect(x, c1 - h, wpx + 0.5, h);
+      }
+      ctx.strokeStyle = "#2a3040"; ctx.beginPath(); ctx.moveTo(pad, c1 + 0.5); ctx.lineTo(W - pad, c1 + 0.5); ctx.stroke();
+      text("0", kp(0), c1 + 14, { size: 10, align: "center", color: "#6f7a93" });
+      text("← moving left", pad, c1 + 14, { size: 10, color: "#6f7a93" });
+      text("moving right →", W - pad, c1 + 14, { size: 10, align: "right", color: "#6f7a93" });
+      // big product
+      text(`Δx · Δp = ${(sx * sk).toFixed(3)}`, W - pad, 40, { size: 22, weight: 300, align: "right", color: sx * sk < 0.52 ? "#9be564" : "#fff" });
+      text("never below 0.5 (that's ħ/2)", W - pad, 58, { size: 11.5, align: "right", color: "#8a93a8" });
+      text("Uncertainty", pad, 40, { size: 24, weight: 300, color: "#fff" });
+    }
+    return {
+      id: "uncert", tab: "Uncertainty", title: "The Uncertainty Principle",
+      lede: `<p>A particle's wave is built by adding up many plain waves, each with its own momentum. A narrow, sharply placed packet needs a wide range of waves. A packet with a precise momentum has to be spread out.</p><p>Drag the width slider and watch the two pictures trade off: squeeze one and the other bulges.</p>`,
+      weird: `<b>Why it's weird:</b> this isn't about clumsy measuring. A particle simply <i>does not have</i> an exact position and an exact speed at the same time. The Gaussian (bell curve) shape hits the limit exactly; every other shape does worse. Let it move and the packet spreads, because its slower and faster waves drift apart.`,
+      hint: "",
+      build(c) {
+        UI.seg(c, "Shape", [["gauss", "Bell curve"], ["box", "Flat box"], ["two", "Two lumps"]], shape, (v) => { shape = v; build(); });
+        UI.slider(c, "Width in position", 0.3, 8, 0.05, w, (v) => v.toFixed(2), (v) => { w = v; build(); });
+        UI.slider(c, "Average momentum", -3, 3, 0.05, k0, (v) => v.toFixed(2), (v) => { k0 = v; build(); });
+        UI.toggle(c, "Let it move (free particle)", play, (v) => { play = v; if (!v) { t = 0; evolve(); } });
+        ro = UI.readout(c);
+        build();
+      },
+      frame(dt) {
+        if (play) { t += dt * 1.5; if (t > 28) t = 0; evolve(); }
+        if (ro && ++frameN % 5 === 0) ro.textContent = `Δx (position spread)   ${sx.toFixed(3)}\nΔp (momentum spread)   ${sk.toFixed(3)}\nΔx · Δp                ${(sx * sk).toFixed(3)}   ≥ 0.5\n(units where ħ = 1)`;
+        draw();
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 6. Spin: Stern–Gerlach magnets in a row
+  // =====================================================================
+  const spin = (() => {
+    const PRESETS = [
+      { name: "One magnet", M: 1, mags: [[0, 1]] },
+      { name: "Z then Z", M: 2, mags: [[0, 1], [0, 1]] },
+      { name: "Z, X, then Z", M: 3, mags: [[0, 1], [90, 1], [0, 1]] },
+      { name: "0°, 45°, 90°", M: 3, mags: [[0, 1], [45, 1], [90, 1]] },
+    ];
+    let M = 3, mags = [{ a: 0, keep: 1 }, { a: 90, keep: 1 }, { a: 0, keep: 1 }], rate = 10;
+    let parts = [], acc = 0, cnt = [0, 0], G = {}, ro, magBox, presetSeg;
+    function geo() {
+      const left = 140, right = W - 150, span = (right - left) / M, bw = Math.min(120, span * 0.5);
+      G = { cy: H * 0.47, ox: 58, bw, sep: Math.min(42, H * 0.08), e: Array.from({ length: M }, (_, i) => left + i * span + (span - bw) / 2), cx: W - 82 };
+    }
+    const axisName = (a) => ({ 0: "Z (up)", 90: "X (sideways)", 180: "−Z (down)", 270: "−X" })[((a % 360) + 360) % 360] || `${a}°`;
+    function predict() {
+      let reach = 1, s = null;
+      for (let i = 0; i < M - 1; i++) {
+        const th = rad(mags[i].a), pp = s === null ? 0.5 : Math.cos((th - s) / 2) ** 2, kp = mags[i].keep === 1;
+        reach *= kp ? pp : 1 - pp; s = kp ? th : th + Math.PI;
+      }
+      const th = rad(mags[M - 1].a); return { reach, up: s === null ? 0.5 : Math.cos((th - s) / 2) ** 2 };
+    }
+    function reset() { parts = []; cnt = [0, 0]; }
+    function update() {
+      if (!ro) return;
+      const p = predict(), n = cnt[0] + cnt[1];
+      ro.textContent = `reach last magnet  ${(p.reach * 100).toFixed(1)} % predicted\n\nat the last magnet   up        down\npredicted         ${(p.up * 100).toFixed(1).padStart(5)} %   ${((1 - p.up) * 100).toFixed(1).padStart(5)} %\nmeasured          ${n ? (cnt[0] / n * 100).toFixed(1).padStart(5) : "   – "} %   ${n ? (cnt[1] / n * 100).toFixed(1).padStart(5) : "   – "} %\ncounted           ${String(cnt[0]).padStart(5)}     ${String(cnt[1]).padStart(5)}`;
+    }
+    function buildMags() {
+      magBox.innerHTML = "";
+      mags.slice(0, M).forEach((mg, i) => {
+        const b = el("div", "sub-box"); magBox.append(b);
+        UI.slider(b, `Magnet ${i + 1} axis`, 0, 355, 5, mg.a, (v) => axisName(v), (v) => { mg.a = v; reset(); presetSeg.set(-1); });
+        if (i < M - 1) UI.seg(b, "Let through", [[1, "Up only"], [-1, "Down only"]], mg.keep, (v) => { mg.keep = v; reset(); presetSeg.set(-1); });
+        else { const d = el("div"); d.style.cssText = "font-size:12px;color:var(--muted);margin-top:8px"; d.textContent = "Last magnet: both outputs go to counters."; b.append(d); }
+      });
+    }
+    function drawArrow(x, y, s, len, col) {
+      const dx = Math.sin(s) * len, dy = -Math.cos(s) * len;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x + dx, y + dy, 1.8, 0, TAU); ctx.fill();
+    }
+    function draw() {
+      ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+      const { cy, ox, bw, sep, e, cx } = G;
+      // beam guides
+      ctx.strokeStyle = "rgba(157,140,255,.13)"; ctx.lineWidth = 6; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(ox, cy); ctx.lineTo(e[0], cy);
+      for (let i = 0; i < M; i++) {
+        const x2 = e[i] + bw;
+        for (const br of [-1, 1]) {
+          ctx.moveTo(e[i], cy); ctx.lineTo(x2, cy + br * sep);
+          if (i < M - 1) {
+            const kb = mags[i].keep === 1 ? -1 : 1;
+            if (br === kb) { const nx = e[i + 1]; ctx.lineTo(x2 + (nx - x2) * 0.6, cy); ctx.lineTo(nx, cy); }
+            else ctx.lineTo(x2 + 16, cy + br * sep);
+          } else ctx.lineTo(cx - 20, cy + br * (sep + (cx - 20 - x2) * 0.45));
+        }
+      }
+      ctx.stroke(); ctx.lineCap = "butt";
+      // oven
+      rrect(ox - 40, cy - 26, 44, 52, 8); ctx.fillStyle = "#2a1a14"; ctx.fill(); ctx.strokeStyle = "#ff8a3d"; ctx.stroke();
+      text("oven", ox - 18, cy + 42, { size: 11, align: "center", color: "#8a93a8" });
+      text("silver atoms, spins random", ox - 18, cy + 56, { size: 10, align: "center", color: "#5d6680" });
+      // magnets
+      for (let i = 0; i < M; i++) {
+        const x = e[i], y = cy - 62, g = ctx.createLinearGradient(0, y, 0, y + 124);
+        g.addColorStop(0, "#5a2030"); g.addColorStop(0.5, "#1b2030"); g.addColorStop(1, "#1d2c50");
+        rrect(x, y, bw, 124, 10); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = "#3a4257"; ctx.lineWidth = 1; ctx.stroke();
+        const th = rad(mags[i].a), r = 16, mx = x + bw / 2, my = y - 26;
+        ctx.strokeStyle = "#3a4257"; ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.stroke();
+        drawArrow(mx, my, th, r - 3, "#ffd166");
+        text(`magnet ${i + 1}`, mx, y + 140, { size: 11.5, align: "center", color: "#c9d1e4" });
+        text(axisName(mags[i].a), mx, y + 155, { size: 11, align: "center", color: "#ffd166" });
+        if (i < M - 1) {
+          const kb = mags[i].keep === 1 ? 1 : -1, bx = x + bw + 16, by = cy + kb * sep;
+          ctx.fillStyle = "#6b7590"; ctx.fillRect(bx, by - 9, 6, 18);
+          text("blocked", bx + 3, by + kb * 22 + 4, { size: 10, align: "center", color: "#6b7590" });
+        }
+      }
+      // counters
+      const x2 = e[M - 1] + bw;
+      for (const [k, br] of [[0, -1], [1, 1]]) {
+        const y = cy + br * (sep + (cx - 20 - x2) * 0.45);
+        rrect(cx - 20, y - 20, 70, 40, 8); ctx.fillStyle = "#0f1320"; ctx.fill(); ctx.strokeStyle = k ? "#5ea8ff" : "#ff8a5e"; ctx.stroke();
+        text(`${cnt[k]}`, cx + 15, y + 3, { size: 16, align: "center", color: "#fff", mono: true });
+        text(k ? "down" : "up", cx + 15, y + 15, { size: 10, align: "center", color: "#8a93a8" });
+      }
+      // atoms
+      for (const p of parts) {
+        const a = p.fade === undefined ? 1 : p.fade;
+        ctx.fillStyle = `rgba(230,225,255,${a})`; ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, TAU); ctx.fill();
+        drawArrow(p.x, p.y, p.s, 7, `rgba(255,209,102,${a * 0.9})`);
+      }
+      text("Spin", 20, 36, { size: 24, weight: 300, color: "#fff" });
+      text("each arrow is an atom's spin · a magnet forces it to pick up or down along the magnet's axis", 20, 56, { size: 12, color: "#8a93a8" });
+    }
+    return {
+      id: "spin", tab: "Spin", title: "Stern–Gerlach: Spin",
+      lede: `<p>Electrons (and atoms built around one unpaired electron, like silver) act like tiny magnets with a property called spin. Send them through an uneven magnetic field and they're pushed up or down.</p><p>A spinning top could point any way and get pushed by any amount. Atoms only ever come out in <i>two</i> beams: spin is quantized, and along any axis you choose it can only read "up" or "down".</p>`,
+      weird: `<b>Why it's weird:</b> try <i>Z, X, then Z</i>. The first magnet keeps only "up" atoms, and a second Z magnet would confirm they're all up. But measuring along X in between wipes that out: the last magnet finds half of them pointing down again. Measuring one direction erases what you knew about the other.`,
+      hint: "",
+      build(c) {
+        presetSeg = UI.seg(c, "Experiments", PRESETS.map((p, i) => [i, p.name]), 2, (v) => {
+          const p = PRESETS[v]; M = p.M; p.mags.forEach(([a, k], i) => { mags[i] = { a, keep: k }; });
+          countSeg.set(M); buildMags(); reset(); geo();
+        });
+        const countSeg = UI.seg(c, "Magnets", [[1, "1"], [2, "2"], [3, "3"]], M, (v) => { M = v; buildMags(); reset(); geo(); presetSeg.set(-1); });
+        magBox = el("div"); c.append(magBox); buildMags();
+        UI.slider(c, "Atoms per second", 1, 80, 1, rate, (v) => `${v}`, (v) => { rate = v; });
+        UI.buttons(c, [["Reset counts", reset]]);
+        ro = UI.readout(c);
+      },
+      resize: geo,
+      frame(dt) {
+        geo();
+        acc += rate * dt;
+        while (acc >= 1) { acc--; parts.push({ x: G.ox, y: G.cy + (Math.random() - 0.5) * 6, s: Math.random() * TAU, seg: 0, meas: false }); }
+        const v = 230 * dt, { cy, bw, sep, e, cx } = G;
+        for (const p of parts) {
+          if (p.fade !== undefined) { p.fade -= dt * 2; continue; }
+          p.x += v;
+          const i = p.seg;
+          if (i >= M) continue;
+          const x2 = e[i] + bw;
+          if (!p.meas && p.x >= e[i]) {
+            const th = rad(mags[i].a), up = Math.random() < Math.cos((th - p.s) / 2) ** 2;
+            p.br = up ? -1 : 1; p.s = up ? th : th + Math.PI; p.meas = true;
+          }
+          if (!p.meas) { p.y += (cy - p.y) * 0.1; continue; }
+          if (p.x <= x2) p.y = cy + p.br * sep * ((p.x - e[i]) / bw);
+          else if (i < M - 1) {
+            const kb = mags[i].keep === 1 ? -1 : 1;
+            if (p.br !== kb) { p.y = cy + p.br * sep; if (p.x >= x2 + 14) { p.x = x2 + 14; p.fade = 1; } }
+            else { const nx = e[i + 1], f = clamp((p.x - x2) / ((nx - x2) * 0.6), 0, 1); p.y = cy + p.br * sep * (1 - ease(f)); if (p.x >= nx) { p.seg++; p.meas = false; } }
+          } else {
+            p.y = cy + p.br * (sep + (p.x - x2) * 0.45);
+            if (p.x >= cx - 20) { cnt[p.br < 0 ? 0 : 1]++; p.fade = 0; }
+          }
+        }
+        parts = parts.filter((p) => p.fade === undefined || p.fade > 0);
+        update();
+        draw();
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 7. Entanglement: a Bell (CHSH) test
+  // =====================================================================
+  const bell = (() => {
+    let A = [0, 90], B = [45, 135], quantum = true, rate = 4, flights = [], acc = 0, stats, recent = [], ro;
+    let needle = [0, 45], lamp = [[0, 0], [0, 0]], sliders = [];
+    function reset() { stats = [0, 1, 2, 3].map(() => ({ n: 0, s: 0 })); flights = []; recent = []; }
+    reset();
+    function outcome(a, b) {
+      if (quantum) { const x = Math.random() < 0.5 ? 1 : -1, y = Math.random() < Math.cos(rad(a - b) / 2) ** 2 ? -x : x; return [x, y]; }
+      const lam = Math.random() * TAU, x = Math.cos(rad(a) - lam) >= 0 ? 1 : -1, y = -(Math.cos(rad(b) - lam) >= 0 ? 1 : -1);
+      return [x, y];
+    }
+    function run(i, j, show) {
+      const [x, y] = outcome(A[i], B[j]); const k = i * 2 + j; stats[k].n++; stats[k].s += x * y;
+      if (show) { needle = [A[i], B[j]]; lamp = [[x, 1], [y, 1]]; recent.push([x, y]); if (recent.length > 40) recent.shift(); }
+    }
+    const E = (k) => stats[k].n ? stats[k].s / stats[k].n : NaN;
+    function S() { return E(0) - E(1) + E(2) + E(3); }
+    function Serr() { let v = 0; for (let k = 0; k < 4; k++) { const n = stats[k].n; if (!n) return NaN; v += (1 - E(k) ** 2) / n; } return Math.sqrt(v); }
+    function dial(x, y, r, angs, labs, cur, lp, who) {
+      ctx.strokeStyle = "#3a4257"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = "#0e111a"; ctx.fill(); ctx.stroke();
+      angs.forEach((a, i) => {
+        const t = rad(a), dx = Math.sin(t), dy = -Math.cos(t);
+        ctx.strokeStyle = "#8a93a8"; ctx.beginPath(); ctx.moveTo(x + dx * (r - 8), y + dy * (r - 8)); ctx.lineTo(x + dx * (r + 4), y + dy * (r + 4)); ctx.stroke();
+        text(labs[i], x + dx * (r + 14), y + dy * (r + 14) + 4, { size: 12, align: "center", color: "#c9d1e4" });
+      });
+      const t = rad(cur); ctx.strokeStyle = "#ffd166"; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.sin(t) * (r - 10), y - Math.cos(t) * (r - 10)); ctx.stroke();
+      const [v, f] = lp, col = v > 0 ? [107, 227, 165] : [255, 107, 107];
+      ctx.fillStyle = v ? rgb(col, 0.25 + 0.75 * f) : "#1b2030"; ctx.shadowColor = rgb(col); ctx.shadowBlur = 18 * f;
+      ctx.beginPath(); ctx.arc(x, y + r + 34, 13, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+      text(v > 0 ? "+1" : v < 0 ? "−1" : "", x, y + r + 38, { size: 11, align: "center", color: "#000", weight: 700 });
+      text(who, x, y - r - 30, { size: 15, align: "center", color: "#fff" });
+    }
+    function draw() {
+      ctx.fillStyle = "#04060b"; ctx.fillRect(0, 0, W, H);
+      const cy = Math.max(150, H * 0.27), ax = W * 0.13 + 30, bx = W * 0.87 - 30, r = 42, sx = W / 2;
+      // flights
+      for (const f of flights) {
+        const t = f.t, xa = sx + (ax + r - sx) * t, xb = sx + (bx - r - sx) * t;
+        ctx.strokeStyle = "rgba(157,140,255,.25)"; ctx.setLineDash([3, 5]); ctx.beginPath(); ctx.moveTo(xa, cy); ctx.lineTo(xb, cy); ctx.stroke(); ctx.setLineDash([]);
+        for (const x of [xa, xb]) { ctx.fillStyle = "#cfc6ff"; ctx.shadowColor = "#9d8cff"; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(x, cy, 4, 0, TAU); ctx.fill(); }
+        ctx.shadowBlur = 0;
+      }
+      // source
+      ctx.fillStyle = "#1b2030"; ctx.strokeStyle = "#9d8cff"; rrect(sx - 22, cy - 18, 44, 36, 8); ctx.fill(); ctx.stroke();
+      text("source", sx, cy + 36, { size: 11, align: "center", color: "#8a93a8" });
+      text("entangled pairs", sx, cy + 50, { size: 10, align: "center", color: "#5d6680" });
+      dial(ax, cy, r, A, ["a", "a′"], needle[0], lamp[0], "Alice");
+      dial(bx, cy, r, B, ["b", "b′"], needle[1], lamp[1], "Bob");
+      // recent results
+      const rw = 9, rx = sx - recent.length * rw / 2, ry = cy + 80;
+      if (recent.length) {
+        text("last pairs (Alice top, Bob below)", sx, ry - 8, { size: 10.5, align: "center", color: "#6f7a93" });
+        recent.forEach(([x, y], i) => {
+          ctx.fillStyle = x > 0 ? "#6be3a5" : "#ff6b6b"; ctx.fillRect(rx + i * rw, ry, rw - 2, 7);
+          ctx.fillStyle = y > 0 ? "#6be3a5" : "#ff6b6b"; ctx.fillRect(rx + i * rw, ry + 9, rw - 2, 7);
+        });
+      }
+      // correlation plot
+      const px0 = 60, px1 = W * 0.6, py0 = Math.max(cy + 130, H * 0.55), py1 = H - 40;
+      const X = (d) => px0 + d / 180 * (px1 - px0), Y = (e) => (py0 + py1) / 2 - e * (py1 - py0) / 2;
+      ctx.strokeStyle = "#262c3d"; ctx.lineWidth = 1; ctx.strokeRect(px0, py0, px1 - px0, py1 - py0);
+      ctx.beginPath(); ctx.moveTo(px0, Y(0)); ctx.lineTo(px1, Y(0)); ctx.stroke();
+      text("how often they agree vs. the angle between their detectors", px0, py0 - 10, { size: 12, color: "#c9d1e4" });
+      text("always opposite", px0 - 6, Y(-1) + 4, { size: 9.5, align: "right", color: "#6f7a93" });
+      text("always same", px0 - 6, Y(1) + 4, { size: 9.5, align: "right", color: "#6f7a93" });
+      for (const d of [0, 45, 90, 135, 180]) text(`${d}°`, X(d), py1 + 14, { size: 10, align: "center", color: "#6f7a93" });
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "rgba(157,140,255,.9)"; ctx.beginPath();
+      for (let d = 0; d <= 180; d += 2) { const y = Y(-Math.cos(rad(d))); d ? ctx.lineTo(X(d), y) : ctx.moveTo(X(d), y); } ctx.stroke();
+      ctx.strokeStyle = "rgba(255,179,71,.8)"; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(X(0), Y(-1)); ctx.lineTo(X(180), Y(1)); ctx.stroke(); ctx.setLineDash([]);
+      text("quantum prediction", px1 - 8, py1 - 24, { size: 11, align: "right", color: "#b9adff" });
+      text("best hidden-instruction model", px1 - 8, py1 - 10, { size: 11, align: "right", color: "#ffb347" });
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+        const k = i * 2 + j, e = E(k); if (isNaN(e)) continue;
+        let d = Math.abs(A[i] - B[j]) % 360; if (d > 180) d = 360 - d;
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(X(d), Y(e), 4.5, 0, TAU); ctx.fill();
+        text(`${["a", "a′"][i]}${["b", "b′"][j]}`, X(d) + 7, Y(e) - 6, { size: 10.5, color: "#fff" });
+      }
+      // CHSH gauge
+      const gx0 = W * 0.66, gx1 = W - 40, gy = py0 + 40, s = Math.abs(S()), er = Serr();
+      const G = (v) => gx0 + v / 3 * (gx1 - gx0);
+      text("CHSH score |S|", gx0, py0 + 6, { size: 13, color: "#fff" });
+      ctx.fillStyle = "#141821"; ctx.fillRect(gx0, gy, gx1 - gx0, 18);
+      ctx.fillStyle = "rgba(255,179,71,.18)"; ctx.fillRect(gx0, gy, G(2) - gx0, 18);
+      if (!isNaN(s)) { ctx.fillStyle = s > 2 ? "#9d8cff" : "#ffb347"; ctx.fillRect(gx0, gy + 4, G(Math.min(3, s)) - gx0, 10); }
+      for (const [v, l, below] of [[2, "2: limit for any\nhidden instructions", true], [2 * Math.SQRT2, "2.83: quantum\nmaximum", false]]) {
+        ctx.fillStyle = "#fff"; ctx.fillRect(G(v) - 1, gy - 6, 2, 30);
+        l.split("\n").forEach((ln, i) => text(ln, G(v), below ? gy + 38 + i * 13 : gy - 22 + i * 13, { size: 10, align: below ? "right" : "center", color: "#8a93a8" }));
+      }
+      text(isNaN(s) ? "—" : `${s.toFixed(3)}${isNaN(er) ? "" : ` ± ${er.toFixed(3)}`}`, gx0, gy + 90, { size: 22, weight: 300, color: isNaN(s) ? "#8a93a8" : s > 2 + 2 * (er || 0) ? "#cfc6ff" : "#ffd166" });
+      if (!isNaN(s)) text(s > 2 + 2 * (er || 1) ? "Beats every local hidden-variable theory." : "Within what hidden instructions could do.", gx0, gy + 110, { size: 11.5, color: "#c9d1e4" });
+      text("Entanglement", 20, 36, { size: 24, weight: 300, color: "#fff" });
+    }
+    function table() {
+      if (!ro) return;
+      const L = ["a ,b ", "a ,b′", "a′,b ", "a′,b′"];
+      let s = "settings   pairs    agreement E\n";
+      for (let k = 0; k < 4; k++) s += `${L[k]}     ${String(stats[k].n).padStart(6)}   ${isNaN(E(k)) ? "   –" : E(k).toFixed(3).padStart(7)}\n`;
+      s += `\nS = E(ab) − E(ab′) + E(a′b) + E(a′b′)`;
+      ro.textContent = s;
+    }
+    return {
+      id: "bell", tab: "Entanglement", title: "Entanglement & Bell's Test",
+      lede: `<p>A source sends out pairs of particles whose spins are linked: measured along the same axis, they always come out opposite. Alice and Bob, far apart, each pick one of two detector angles at random for every pair.</p><p>Maybe each pair simply carries hidden instructions, decided at the source, for how to answer any question? John Bell proved that any such scheme scores at most <b>2</b> on this test.</p>`,
+      weird: `<b>Why it's weird:</b> nature scores about <b>2.83</b>. No set of instructions written at the source, and no signal slower than light, can reproduce it. Real experiments (Nobel Prize, 2022) confirm it. Yet Alice alone sees pure 50/50 randomness, so nobody can use it to send a message. Switch to <i>Hidden instructions</i> to watch the classical model hit its ceiling.`,
+      hint: "",
+      build(c) {
+        UI.seg(c, "Nature works by", [[true, "Quantum mechanics"], [false, "Hidden instructions"]], quantum, (v) => { quantum = v; reset(); });
+        const names = ["Alice: a", "Alice: a′", "Bob: b", "Bob: b′"];
+        sliders = names.map((nm, i) => UI.slider(c, nm, 0, 180, 5, i < 2 ? A[i] : B[i - 2], (v) => `${v}°`, (v) => { if (i < 2) A[i] = v; else B[i - 2] = v; reset(); }));
+        UI.slider(c, "Pairs per second", 1, 60, 1, rate, (v) => `${v}`, (v) => { rate = v; });
+        UI.buttons(c, [
+          ["Run 10,000 pairs", () => { for (let n = 0; n < 10000; n++) run(Math.random() * 2 | 0, Math.random() * 2 | 0, false); }, "primary"],
+          ["Best angles", () => { A = [0, 90]; B = [45, 135]; [0, 90, 45, 135].forEach((v, i) => sliders[i].set(v)); reset(); }],
+          ["Reset", reset],
+        ]);
+        ro = UI.readout(c);
+      },
+      frame(dt) {
+        acc += rate * dt;
+        while (acc >= 1) { acc--; flights.push({ t: 0, i: Math.random() * 2 | 0, j: Math.random() * 2 | 0 }); }
+        if (flights.length > 60) flights.splice(0, flights.length - 60);
+        for (const f of flights) f.t += dt / 0.9;
+        flights = flights.filter((f) => { if (f.t >= 1) { run(f.i, f.j, true); return false; } return true; });
+        for (const l of lamp) l[1] = Math.max(0, l[1] - dt * 2.5);
+        table(); draw();
+      },
+    };
+  })();
+
+  // =====================================================================
+  // 8. Particle zoo: the Standard Model
+  // =====================================================================
+  const zoo = (() => {
+    const C = { quark: "#ff7a7a", lepton: "#6be3a5", boson: "#ffd166", higgs: "#c77dff", comp: "#7cc4ff" };
+    const P = [
+      ["u", "up quark", "quark", 2.16, "+2/3", "½", "Two ups and a down make a proton. You never see a quark alone: pull two apart and the energy you spend turns into new quarks."],
+      ["c", "charm quark", "quark", 1273, "+2/3", "½", "Discovered in 1974 by two labs within days of each other, an event physicists call the November Revolution."],
+      ["t", "top quark", "quark", 172570, "+2/3", "½", "About as heavy as a whole gold atom, and gone in 5×10⁻²⁵ seconds: too fast to even join up with other quarks."],
+      ["d", "down quark", "quark", 4.7, "−1/3", "½", "Slightly heavier than the up quark. That small difference is why a lone neutron (udd) decays into a proton (uud) in about 15 minutes."],
+      ["s", "strange quark", "quark", 93.5, "−1/3", "½", "Named because the particles carrying it lived strangely long: about a ten-billionth of a second."],
+      ["b", "bottom quark", "quark", 4183, "−1/3", "½", "Particles containing b quarks are used to hunt for why the universe ended up with more matter than antimatter."],
+      ["e", "electron", "lepton", 0.511, "−1", "½", "As far as anyone can measure it is a point: it has charge, spin and mass but no size at all. Its waves make chemistry, and its jumps make light."],
+      ["μ", "muon", "lepton", 105.66, "−1", "½", "A heavy electron. Muons made by cosmic rays high in the air only reach the ground because time dilation stretches their 2.2 µs lives. About one passes through your hand every second."],
+      ["τ", "tau", "lepton", 1776.9, "−1", "½", "The heaviest lepton, about 3,500 electrons' worth; the only one heavy enough to decay into quarks."],
+      ["ν<sub>e</sub>", "electron neutrino", "lepton", 8e-7, "0", "½", "Around 60 billion neutrinos from the Sun pass through every square centimetre of you each second. Almost all of them go straight through the Earth too."],
+      ["ν<sub>μ</sub>", "muon neutrino", "lepton", 8e-7, "0", "½", "Neutrinos switch flavour as they travel (electron to muon to tau and back). That oscillation is how we know they have any mass at all."],
+      ["ν<sub>τ</sub>", "tau neutrino", "lepton", 8e-7, "0", "½", "The last Standard Model fermion to be directly seen, in 2000 at Fermilab."],
+      ["g", "gluon", "boson", 0, "0", "1", "Carries the strong force that glues quarks together. Gluons carry the strong 'colour' charge themselves, so they stick to each other, which is why quarks are trapped."],
+      ["γ", "photon", "boson", 0, "0", "1", "A particle of light: radio, microwaves, X-rays and everything you see. It carries the electromagnetic force and, being massless, always moves at light speed."],
+      ["Z", "Z boson", "boson", 91188, "0", "1", "The neutral carrier of the weak force. Measuring exactly how often Z bosons decay showed there are exactly three kinds of light neutrino."],
+      ["W", "W boson", "boson", 80369, "±1", "1", "Turns one kind of quark into another. It powers the Sun: fusion needs a proton to change into a neutron, and only the weak force can do that."],
+      ["H", "Higgs boson", "higgs", 125200, "0", "0", "A ripple in the Higgs field, which gives the W, Z, quarks and charged leptons their mass. Predicted in 1964, found at CERN in 2012."],
+      ["p", "proton", "comp", 938.27, "+1", "½", "Made of uud, but the three quarks supply only about 1% of its mass. The rest is the energy of the gluon field and the quarks' motion: E = mc² at work."],
+      ["n", "neutron", "comp", 939.57, "0", "½", "Made of udd. Safe inside a nucleus, but a free neutron decays in about 15 minutes into a proton, an electron and an antineutrino."],
+      ["π⁺", "pion", "comp", 139.57, "+1", "0", "An up quark with an anti-down. Pions carry the force that holds protons and neutrons together in a nucleus, as Yukawa predicted in 1935."],
+      ["e⁺", "positron", "comp", 0.511, "+1", "½", "The electron's antimatter twin. When the two meet they both vanish into two gamma-ray photons. Hospitals use this in PET scans."],
+    ];
+    let sel = 6, detail;
+    function massStr(m) {
+      if (m === 0) return "0 (massless)";
+      if (m < 1e-5) return "< 0.8 eV";
+      if (m < 1) return `${(m * 1000).toFixed(0)} keV`;
+      if (m < 1000) return `${m.toFixed(m < 10 ? 2 : 1)} MeV`;
+      return `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} GeV`;
+    }
+    function render() {
+      const h = $("html");
+      const grp = (title, cats, ids) => `<h3>${title}</h3><div class="grid">${ids.map((i) => {
+        const p = P[i]; return `<button class="p${i === sel ? " on" : ""}" data-i="${i}" style="--c:${C[p[2]]}"><div class="q">${p[4]}</div><div class="sym">${p[0]}</div><div class="nm">${p[1]}</div><div class="ms">${massStr(p[3])}</div></button>`;
+      }).join("")}</div>`;
+      h.innerHTML = `<div class="zoo"><p class="intro">Everything you have ever touched is built from three of these: up quarks, down quarks and electrons. The rest show up in cosmic rays, particle colliders, the Sun's core, and the first second after the Big Bang. Click one.</p>` +
+        grp("Quarks: feel the strong force, always trapped in groups", 0, [0, 1, 2, 3, 4, 5]) +
+        grp("Leptons: no strong force; the electron and its cousins", 0, [6, 7, 8, 9, 10, 11]) +
+        grp("Force carriers (bosons)", 0, [12, 13, 14, 15, 16]) +
+        grp("Built from the above, and antimatter", 0, [17, 18, 19, 20]) + `</div>`;
+      h.querySelectorAll(".p").forEach((b) => b.onclick = () => { sel = +b.dataset.i; render(); showDetail(); });
+    }
+    function showDetail() {
+      if (!detail) return;
+      const p = P[sel], m = p[3];
+      const lo = -7, hi = 6, pos = m > 0 ? (Math.log10(m) - lo) / (hi - lo) * 100 : 0;
+      const ratio = m > 0 && m >= 1e-5 ? `${(m / 0.511).toPrecision(3)} × the electron's mass` : m === 0 ? "no mass at all" : "less than a millionth of the electron's mass";
+      detail.innerHTML = `<div style="display:flex;align-items:baseline;gap:12px;margin-top:6px"><div style="font:italic 46px Georgia,serif;color:${C[p[2]]}">${p[0]}</div><div><div style="font-size:18px">${p[1]}</div><div style="color:var(--muted);font-size:12.5px">${{ quark: "quark", lepton: "lepton", boson: "force carrier", higgs: "scalar boson", comp: "composite / antimatter" }[p[2]]}</div></div></div>
+        <div class="readout">mass    ${massStr(m)}\n        ${ratio}\ncharge  ${p[4]}\nspin    ${p[5]}</div>
+        <div class="ctl"><div class="lab"><span>Mass on a log scale</span></div><div class="massbar">${m > 0 ? `<div class="mk" style="left:${pos}%"></div>` : ""}${[["1 eV", -6], ["1 keV", -3], ["1 MeV", 0], ["1 GeV", 3], ["1 TeV", 6]].map(([t, v]) => `<div class="tk" style="left:${(v - lo) / (hi - lo) * 100}%">${t}</div>`).join("")}</div></div>
+        <p class="facts">${p[6]}</p>`;
+    }
+    return {
+      id: "zoo", tab: "Particle zoo", title: "The Particle Zoo", html: true,
+      lede: `<p>The Standard Model: seventeen kinds of fundamental particle, plus their antimatter twins. Every one is an excitation (a ripple) in a field that fills all of space.</p>`,
+      weird: `<b>Why it's weird:</b> every electron in the universe is perfectly identical, because they're all ripples in the same field. That's also why no two electrons can share a state (the Pauli exclusion principle), which is the only reason atoms have structure and you don't fall through the floor.`,
+      hint: "",
+      build(c) { detail = el("div"); c.append(detail); render(); showDetail(); },
+    };
+  })();
+
+  // =====================================================================
+  // tabs, canvas sizing, input, main loop
+  // =====================================================================
+  const MODS = [orbitals, spectrum, slit, tunnel, uncert, spin, bell, zoo];
+  const tabs = $("tabs"), panel = $("panel");
+  MODS.forEach((m) => { const b = el("button"); b.textContent = m.tab; b.dataset.id = m.id; b.onclick = () => show(m.id); tabs.append(b); });
+
+  function fit() {
+    const r = view.getBoundingClientRect(); DPR = Math.min(2, devicePixelRatio || 1);
+    W = Math.max(1, r.width); H = Math.max(1, r.height);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (cur && cur.resize) cur.resize();
+  }
+  function show(id) {
+    const m = MODS.find((x) => x.id === id) || MODS[0];
+    cur = m;
+    [...tabs.children].forEach((b) => b.classList.toggle("on", b.dataset.id === m.id));
+    panel.innerHTML = `<h2>${m.title}</h2><div class="lede">${m.lede}</div><div id="ctls"></div><div class="weird">${m.weird}</div>`;
+    $("html").style.display = m.html ? "block" : "none"; cv.style.display = m.html ? "none" : "block";
+    $("hint").textContent = m.hint || "";
+    fit();
+    m.build($("ctls"));
+    panel.scrollTop = 0;
+    if (location.hash !== "#" + m.id) history.replaceState(null, "", "#" + m.id);
+  }
+  window.addEventListener("resize", fit);
+  window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (cur && id !== cur.id) show(id); });
+
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); cur && cur.down && cur.down(...pos(e), e); });
+  cv.addEventListener("pointermove", (e) => { cur && cur.move && cur.move(...pos(e), e); });
+  cv.addEventListener("pointerup", (e) => { cur && cur.up && cur.up(...pos(e), e); });
+  cv.addEventListener("pointercancel", (e) => { cur && cur.up && cur.up(...pos(e), e); });
+  cv.addEventListener("wheel", (e) => { if (cur && cur.wheel) { e.preventDefault(); cur.wheel(e.deltaY); } }, { passive: false });
+
+  let last = performance.now();
+  function loop(t) {
+    const dt = Math.min(0.05, (t - last) / 1000); last = t;
+    if (cur && cur.frame && !cur.html && W > 1) cur.frame(dt);
+    requestAnimationFrame(loop);
+  }
+  show(location.hash.slice(1));
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

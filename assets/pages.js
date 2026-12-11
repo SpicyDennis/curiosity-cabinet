@@ -341,4 +341,13 @@ window.PAGES = [
     added: "2026-12-10",
     accent: "#4fd1ff",
   },
+  {
+    slug: "quantum",
+    wing: "lab",
+    title: "The Quantum Drawer",
+    blurb: "Electron clouds, quantum jumps, the double slit, tunneling, spin, entanglement and the particle zoo.",
+    tags: ["physics", "interactive", "quantum"],
+    added: "2026-12-11",
+    accent: "#9d8cff",
+  },
 ];
