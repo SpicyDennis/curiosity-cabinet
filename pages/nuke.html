@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ground Zero · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin>
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <style>
+    /* Everything here is scoped under #gz so it can't leak into other pages. */
+    body { --accent: #ff7a3d; background: #07080c; }
+    #gz { display: grid; grid-template-columns: 340px 1fr; height: calc(100vh - 49px); min-height: 600px; }
+    #gz .mono { font-family: var(--mono); }
+    #gz-side { overflow-y: auto; border-right: 1px solid var(--line); background: #0c0e14; padding: 14px 16px 40px; }
+    #gz-side h1 { margin: 0; font-size: 22px; letter-spacing: .01em; }
+    #gz-side h1 small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 3px; }
+    #gz h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+    #gz select, #gz input[type=range] { width: 100%; }
+    #gz select { background: #151925; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
+    #gz input[type=range] { accent-color: var(--accent); }
+    #gz .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    #gz .lab b { color: var(--text); font-weight: 600; font-family: var(--mono); }
+    #gz .note { font-size: 11.5px; color: var(--muted); margin: 5px 0 0; line-height: 1.4; }
+    #gz .seg { display: flex; margin-top: 6px; }
+    #gz .seg button, #gz .b { flex: 1; background: #151925; border: 1px solid var(--line); color: var(--text); padding: 6px 8px; font: inherit; font-size: 12.5px; cursor: pointer; margin-left: -1px; }
+    #gz .seg button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+    #gz .seg button:last-child { border-radius: 0 8px 8px 0; }
+    #gz .seg button.on, #gz .b.on { border-color: var(--accent); color: #ffb48f; background: rgba(255, 122, 61, .1); position: relative; }
+    #gz .b { border-radius: 8px; flex: none; margin: 0; }
+    #gz .b:hover, #gz .seg button:hover { border-color: var(--muted); }
+    #gz .b:disabled { opacity: .4; cursor: default; }
+    #gz .check { display: flex; align-items: center; gap: 7px; font-size: 12.5px; margin-top: 7px; cursor: pointer; }
+    #detonate { width: 100%; margin-top: 16px; padding: 12px; font-size: 15px; font-weight: 700; letter-spacing: .16em; border-radius: 10px; cursor: pointer;
+      background: radial-gradient(circle at 50% 30%, #ff6a3d, #9e1d0b); border: 1px solid #ff9a73; color: #fff; box-shadow: 0 0 22px rgba(255, 90, 40, .35); }
+    #detonate:hover { filter: brightness(1.12); }
+    #detonate:disabled { filter: grayscale(.6); cursor: wait; }
+    #stale { font-size: 11.5px; color: #ffcf7a; margin-top: 6px; }
+    #results { margin-top: 14px; }
+    #results .toll { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #results .toll div { background: #11141c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+    #results .toll b { display: block; font-family: var(--mono); font-size: 20px; }
+    #results .toll .dead { color: #ff6b6b; } #results .toll .inj { color: #ffb347; }
+    #results .toll span { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+    #results .tiny { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+    #results .facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 11.5px; margin: 10px 0; }
+    #results .facts span { color: var(--muted); }
+    #results .facts b { font-weight: 500; }
+    #results .ring { display: flex; gap: 9px; margin-top: 9px; font-size: 12px; }
+    #results .ring i { flex: none; width: 12px; height: 12px; border-radius: 50%; margin-top: 2px; }
+    #results .ring b { display: block; font-weight: 600; }
+    #results .ring span { display: block; color: #cfd5e2; font-size: 11.5px; }
+    #results .ring small { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
+    #gz details { margin-top: 14px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+    #gz details summary { cursor: pointer; color: var(--text); font-size: 12px; }
+
+    #gz-stage { position: relative; overflow: hidden; display: flex; flex-direction: column; }
+    #gz-view { position: relative; flex: 1; min-height: 0; }
+    #map, #view3d { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #map { cursor: crosshair; touch-action: none; display: block; }
+    #view3d { touch-action: none; cursor: grab; }
+    #view3d canvas { display: block; }
+    #map[hidden], #view3d[hidden] { display: none; }
+    #flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #fff; z-index: 6; }
+    .gz-glass { background: rgba(10, 12, 18, .78); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; }
+    #viewTabs { position: absolute; left: 12px; top: 12px; z-index: 7; display: flex; }
+    #viewTabs button { flex: none; padding: 6px 14px; }
+    #camBtns { position: absolute; right: 12px; top: 12px; z-index: 7; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+    #view3d[hidden] ~ #camBtns { display: none; }
+    #caption { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 7; max-width: min(640px, 80%); padding: 8px 14px; font-size: 13.5px; line-height: 1.4; text-align: center; }
+    #caption:empty { display: none; }
+    #hudL[hidden] { display: none; }
+    #hudL { position: absolute; left: 12px; bottom: 12px; z-index: 7; padding: 7px 11px; font-size: 12px; }
+    #toll b { color: #ff6b6b; font-family: var(--mono); font-size: 15px; }
+    #camInfo { color: var(--muted); font-size: 11.5px; }
+    #loading3d { position: absolute; inset: 0; display: grid; place-items: center; z-index: 8; background: rgba(7, 8, 12, .6); font-size: 14px; }
+    #loading3d[hidden] { display: none; }
+    #attrib { position: absolute; right: 6px; bottom: 4px; z-index: 7; font-size: 10px; color: #8a93a8; background: rgba(0, 0, 0, .45); padding: 1px 6px; border-radius: 4px; }
+    #attrib a { color: inherit; }
+
+    #timeline { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); background: #0c0e14; flex-wrap: wrap; }
+    #timeline .b { padding: 5px 10px; min-width: 34px; }
+    #timeline select { width: auto; }
+    #scrub { flex: 1; min-width: 160px; }
+    #tOut { font-family: var(--mono); font-size: 12.5px; min-width: 112px; text-align: right; }
+    #timeline .lbl { font-size: 10px; color: var(--muted); }
+    #perf { margin: 0; }
+    #perfOut { font-family: var(--mono); font-size: 11px; }
+
+    @media (max-width: 860px) {
+      #gz { grid-template-columns: 1fr; height: auto; }
+      #gz-stage { height: 78vh; order: -1; }
+      #gz-side { border-right: 0; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+<div id="gz">
+  <aside id="gz-side">
+    <h1>Ground Zero <small>A nuclear weapons effects simulator. Real cities, published physics.</small></h1>
+
+    <h2>Target</h2>
+    <select id="city" aria-label="Target city"></select>
+    <p class="note">Or click anywhere on the map. <b id="placeOut" class="mono"></b></p>
+
+    <h2>Weapon</h2>
+    <select id="preset" aria-label="Weapon preset"></select>
+    <div class="lab"><span>Yield</span><b id="yieldOut"></b></div>
+    <input id="yield" type="range" min="-3" max="5" step="0.01" aria-label="Yield (log scale)">
+    <div class="seg" id="kindSeg"><button data-v="fission">Fission (atomic)</button><button data-v="thermonuclear">Thermonuclear (H-bomb)</button></div>
+    <div id="ffRow"><div class="lab"><span>Share of yield from fission</span><b id="ffOut"></b></div><input id="ff" type="range" min="1" max="100" step="1" aria-label="Fission fraction"></div>
+    <p class="note" id="weaponNote"></p>
+
+    <h2>Burst</h2>
+    <div class="seg" id="burstSeg"><button data-v="air">Airburst</button><button data-v="surface">Ground</button><button data-v="custom">Custom</button></div>
+    <div class="lab"><span>Height</span><b id="hobOut"></b></div>
+    <input id="hob" type="range" min="0" max="200" step="0.1" aria-label="Burst height">
+    <p class="note" id="hobNote"></p>
+
+    <h2>Delivery</h2>
+    <div class="seg" id="delivSeg"><button data-v="plane">Bomber drop</button><button data-v="icbm">ICBM warhead</button></div>
+
+    <h2>Weather</h2>
+    <div class="lab"><span>Wind direction</span><b id="windDirOut"></b></div>
+    <input id="windDir" type="range" min="0" max="359" step="1" aria-label="Wind direction">
+    <div class="lab"><span>Wind speed (drives fallout)</span><b id="windSpdOut"></b></div>
+    <input id="windSpd" type="range" min="2" max="120" step="1" aria-label="Wind speed">
+    <label class="check"><input type="checkbox" id="humid"> Humid air (condensation cloud and ice cap)</label>
+
+    <button id="detonate">DETONATE</button>
+    <div id="stale" hidden>Settings changed. Detonate again to update the death toll and 3D view.</div>
+
+    <div id="results"></div>
+
+    <h2>Display</h2>
+    <div class="lab"><span>Flash</span></div>
+    <div class="seg" id="flashSeg"><button data-v="real">Realistic (very bright)</button><button data-v="gentle">Gentle</button></div>
+    <label class="check"><input type="checkbox" id="autoSlow"> Auto slow-motion at the flash</label>
+    <label class="check"><input type="checkbox" id="sound"> Sound (the blast arrives late, at the speed of sound)</label>
+    <div class="lab"><span>3D quality</span></div>
+    <select id="quality" aria-label="3D quality"><option value="low">Low: 6k buildings</option><option value="medium">Medium: 16k buildings</option><option value="high">High: 32k buildings</option></select>
+    <details id="perf"><summary>Performance</summary><div id="perfOut">Open the 3D view to see frame rate and draw calls.</div>
+      <button class="b" id="benchBtn" style="margin-top:6px">Measure frame cost</button> <span id="benchOut" class="mono"></span></details>
+
+    <details>
+      <summary>How it's calculated</summary>
+      <p><b>Blast</b>: Kinney–Graham overpressure scaled by the cube root of yield, with a burst-height factor calibrated to Glasstone &amp; Dolan, <i>The Effects of Nuclear Weapons</i> (1977). The shock's speed comes from the Rankine–Hugoniot relation, so its arrival time at every building is computed, not guessed.</p>
+      <p><b>Heat</b>: 35% of the energy (18% for a contact burst) leaves as light, thinned by the air; burn thresholds rise with yield because bigger bombs deliver heat over longer pulses.</p>
+      <p><b>Fireball</b>: Taylor–Sedov growth, then the two-maximum thermal pulse (P/Pmax = 2τ²/(1+τ⁴)). The double flash is real: it's how satellites tell a nuclear explosion from lightning.</p>
+      <p><b>Casualties</b>: the U.S. Office of Technology Assessment's 1979 overpressure bands, plus burns for people outdoors and prompt radiation, over a population model of each metro area. Water read from the map holds no one. Like NUKEMAP's estimates, these are rough: time of day, shelter and fire storms can move them a lot.</p>
+      <p><b>Fallout</b>: idealized dose-rate contours one hour after the burst, scaled by fission yield and wind. Pure fusion makes little fallout, which is why Tsar Bomba was "clean".</p>
+      <p>Map tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Buildings in 3D are generated from the map (streets, parks and water stay clear) and the population density, not traced from real footprints.</p>
+    </details>
+  </aside>
+
+  <section id="gz-stage">
+    <div id="gz-view">
+      <canvas id="map" aria-label="Map: click to choose a target"></canvas>
+      <div id="view3d" hidden></div>
+      <div id="flash"></div>
+      <div id="viewTabs" class="seg gz-glass"><button data-v="map" class="on">Map</button><button data-v="3d" id="tab3d" disabled title="Loading the 3D engine…">3D</button></div>
+      <div id="camBtns">
+        <button class="b gz-glass" data-cam="street" title="Rooftop in the city, out where the windows break">Street</button>
+        <button class="b gz-glass" data-cam="close" title="Close to the fireball">Close</button>
+        <button class="b gz-glass" data-cam="aerial" title="From above: the rings of destruction">Aerial</button>
+        <button class="b gz-glass" data-cam="distant" title="Far enough to see the whole mushroom cloud">Distant</button>
+      </div>
+      <div id="caption" class="gz-glass"></div>
+      <div id="hudL" class="gz-glass"><div id="toll"></div><div id="camInfo"></div></div>
+      <div id="loading3d" hidden><div class="gz-glass" style="padding:14px 18px">Building the city from the map…</div></div>
+      <div id="attrib">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+    </div>
+    <div id="timeline">
+      <button class="b" id="replay" title="Replay from the start">⟲</button>
+      <button class="b" id="stepB" title="Back one frame (←)">◀▮</button>
+      <button class="b" id="play" title="Play (space)">▶</button>
+      <button class="b" id="stepF" title="Forward one frame (→)">▮▶</button>
+      <select id="speed" aria-label="Playback speed"></select>
+      <button class="b" id="skip" hidden>Skip to the blast</button>
+      <input id="scrub" type="range" min="0" max="1000" step="0.1" value="0" aria-label="Timeline (logarithmic after detonation)">
+      <span id="tOut">—</span>
+    </div>
+  </section>
+</div>
+
+<script src="nuke/physics.js"></script>
+<script src="nuke/cities.js"></script>
+<script src="nuke/map.js"></script>
+<script src="nuke/scene.js"></script>
+<script src="nuke/app.js"></script>
+<script>
+  // Three.js ships with the site (assets/vendor/three). Pages opened from disk can't import modules,
+  // so they use the CDN copy instead. Only the core build is needed: no add-ons, no post-processing.
+  (() => {
+    const base = location.protocol === "file:" ? "https://cdn.jsdelivr.net/npm/three@0.170.0/" : "../assets/vendor/three/";
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({ imports: { "three": base + "build/three.module.js" } });
+    document.currentScript.after(map);
+  })();
+</script>
+<script type="module">
+  try {
+    const THREE = await import("three");
+    GZApp.start3D(THREE);
+  } catch (e) {
+    GZApp.fail3D("The 3D engine couldn't load: " + (e && e.message || e));
+    console.error(e);
+  }
+</script>
+</body>
+</html>

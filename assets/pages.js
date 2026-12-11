@@ -324,6 +324,15 @@ window.PAGES = [
     accent: "#ffd166",
   },
   {
+    slug: "nuke",
+    wing: "lab",
+    title: "Ground Zero",
+    blurb: "Drop a nuclear weapon on a real city: flash, fireball, shock wave, mushroom cloud, fallout and the death toll.",
+    tags: ["physics", "maps", "3d"],
+    added: "2026-12-11",
+    accent: "#ff7a3d",
+  },
+  {
     slug: "butterfly",
     wing: "lab",
     title: "The Butterfly Machine",
