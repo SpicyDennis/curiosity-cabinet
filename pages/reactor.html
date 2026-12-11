@@ -198,11 +198,17 @@
     </div>
   </div>
 
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-} }
+<script>
+  // Three.js ships with the site (assets/vendor/three), so ad blockers and CDN outages can't stop it.
+  // Browsers refuse module imports from file://, so a page opened straight from disk uses the CDN instead.
+  (() => {
+    const base = location.protocol === "file:" ? "https://cdn.jsdelivr.net/npm/three@0.170.0/" : "../assets/vendor/three/";
+    window.GW_THREE_SRC = base;
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({ imports: { "three": base + "build/three.module.js", "three/addons/": base + "examples/jsm/" } });
+    document.currentScript.after(map);
+  })();
 </script>
 <script>
   // Loading screen. A classic script, so it still reports if the 3D module never loads.
@@ -222,7 +228,8 @@
       done() { clearInterval(timer); el.classList.add("gone"); setTimeout(() => el.remove(), 400); },
     };
   })();
-  gwLoad.stage("Downloading the 3D engine…", "Still waiting on cdn.jsdelivr.net, which serves the 3D engine (Three.js). A slow connection, an ad or script blocker, or a network filter can hold it up.");
+  const FROM_CDN = GW_THREE_SRC.startsWith("http");
+  gwLoad.stage("Loading the 3D engine…", FROM_CDN ? "Still waiting on cdn.jsdelivr.net, which serves the 3D engine (Three.js) when the page is opened from disk. A slow connection or a script blocker can hold it up." : "The 3D engine (Three.js, about 1.3 MB) is still downloading. A slow connection can hold it up.");
 </script>
 <script type="module">
 const ADDONS = ["controls/OrbitControls.js", "postprocessing/EffectComposer.js", "postprocessing/RenderPass.js", "postprocessing/UnrealBloomPass.js", "postprocessing/OutputPass.js", "environments/RoomEnvironment.js"];
@@ -232,7 +239,7 @@ try {
   THREE = three;
   ({ OrbitControls } = mods[0]); ({ EffectComposer } = mods[1]); ({ RenderPass } = mods[2]); ({ UnrealBloomPass } = mods[3]); ({ OutputPass } = mods[4]); ({ RoomEnvironment } = mods[5]);
 } catch (e) {
-  gwLoad.fail("The 3D engine (Three.js) comes from cdn.jsdelivr.net and the download failed. Check your connection, or allow that site in any ad or script blocker. <br><small>" + String(e && e.message || e).replace(/</g, "&lt;") + "</small>");
+  gwLoad.fail((FROM_CDN ? "Opened from disk, the 3D engine (Three.js) comes from cdn.jsdelivr.net and that download failed. Check your connection or any script blocker, or open the site through a web server." : "The 3D engine (Three.js) failed to download. Check your connection and try again.") + " <br><small>" + String(e && e.message || e).replace(/</g, "&lt;") + "</small>");
   throw e;
 }
 const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
