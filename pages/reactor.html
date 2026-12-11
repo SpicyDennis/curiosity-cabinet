@@ -112,7 +112,14 @@
     #help .glass { max-width: 640px; padding: 22px 26px; max-height: 86%; overflow-y: auto; }
     #help h2 { margin: 0 0 8px; }
     #help p, #help li { color: #c5cede; font-size: 14px; line-height: 1.55; }
-    #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; z-index: 2; }
+    #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; z-index: 9; background: #05070b; transition: opacity .4s; }
+    #loading.gone { opacity: 0; pointer-events: none; }
+    #loading .ld { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; text-align: center; padding: 20px; }
+    #loading .ld b { color: var(--text); font-size: 15px; font-weight: 600; }
+    #loading .ld p { margin: 4px 0; line-height: 1.5; }
+    #loading .ld.err b { color: #ff8c8c; }
+    #loading .spin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(79, 209, 255, .2); border-top-color: var(--accent); animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 1100px) {
       #panel { width: 330px; } #ann { display: none; }
       #views { left: 356px; right: 12px; transform: none; max-width: none; }
@@ -197,14 +204,38 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
+<script>
+  // Loading screen. A classic script, so it still reports if the 3D module never loads.
+  window.gwLoad = (() => {
+    const el = document.getElementById("loading"), t0 = performance.now();
+    let stage = "", slowHint = "", timer = 0, stageT = t0, failed = false;
+    const draw = () => {
+      if (failed || !el.isConnected) return;
+      const secs = Math.round((performance.now() - t0) / 1000);
+      const slow = slowHint && performance.now() - stageT > 15000;
+      el.innerHTML = `<div class="ld"><div class="spin"></div><b>${stage}</b><span>${secs} s</span>${slow ? `<p>${slowHint}</p><button class="b" onclick="location.reload()">Try again</button>` : ""}</div>`;
+    };
+    timer = setInterval(draw, 500);
+    return {
+      stage(text, hint = "") { stage = text; slowHint = hint; stageT = performance.now(); draw(); },
+      fail(msg) { failed = true; clearInterval(timer); el.innerHTML = `<div class="ld err"><b>The 3D view couldn't load</b><p>${msg}</p><button class="b" onclick="location.reload()">Try again</button></div>`; },
+      done() { clearInterval(timer); el.classList.add("gone"); setTimeout(() => el.remove(), 400); },
+    };
+  })();
+  gwLoad.stage("Downloading the 3D engine…", "Still waiting on cdn.jsdelivr.net, which serves the 3D engine (Three.js). A slow connection, an ad or script blocker, or a network filter can hold it up.");
+</script>
 <script type="module">
-import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+const ADDONS = ["controls/OrbitControls.js", "postprocessing/EffectComposer.js", "postprocessing/RenderPass.js", "postprocessing/UnrealBloomPass.js", "postprocessing/OutputPass.js", "environments/RoomEnvironment.js"];
+let THREE, OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, RoomEnvironment;
+try {
+  const [three, ...mods] = await Promise.all([import("three"), ...ADDONS.map((p) => import("three/addons/" + p))]);
+  THREE = three;
+  ({ OrbitControls } = mods[0]); ({ EffectComposer } = mods[1]); ({ RenderPass } = mods[2]); ({ UnrealBloomPass } = mods[3]); ({ OutputPass } = mods[4]); ({ RoomEnvironment } = mods[5]);
+} catch (e) {
+  gwLoad.fail("The 3D engine (Three.js) comes from cdn.jsdelivr.net and the download failed. Check your connection, or allow that site in any ad or script blocker. <br><small>" + String(e && e.message || e).replace(/</g, "&lt;") + "</small>");
+  throw e;
+}
+const nextPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 const $ = (id) => document.getElementById(id);
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -225,8 +256,20 @@ function start(scen) {
 }
 
 // ---------- scene ----------
-const S = window.ReactorScene(THREE, { OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, RoomEnvironment }, $("view"), () => R);
-$("loading").remove();
+gwLoad.stage("Building the plant…");
+await nextPaint();
+let S;
+try {
+  S = window.ReactorScene(THREE, { OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, RoomEnvironment }, $("view"), () => R);
+} catch (e) {
+  gwLoad.fail(/webgl/i.test(String(e && e.message)) ? "Your browser couldn't start WebGL. Turn on hardware acceleration, or try another browser." : "Something went wrong building the 3D scene: " + String(e && e.message || e).replace(/</g, "&lt;"));
+  throw e;
+}
+// Compile every shader before the first frame, in the background where the browser allows it,
+// so the page doesn't freeze on first render (slow on some GPUs).
+gwLoad.stage("Compiling shaders…", "Shader compiling is taking a while. Slower graphics chips can need a minute the first time; later visits are faster.");
+await nextPaint();
+try { if (S.renderer.compileAsync) await S.renderer.compileAsync(S.scene, S.camera); } catch (e) { console.warn("compileAsync failed; shaders will compile on first frame", e); }
 
 // ---------- HUD ----------
 const SPEEDS = [[0, "❚❚"], [1, "1×"], [5, "5×"], [20, "20×"], [100, "100×"], [600, "600×"]];
@@ -641,9 +684,8 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-const logEl0 = logEl;
 start("full|boc");
-requestAnimationFrame(frame);
+requestAnimationFrame((t) => { last = t; frame(t); gwLoad.done(); });
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if (e.code === "Space") { e.preventDefault(); setSpeed(0); }
