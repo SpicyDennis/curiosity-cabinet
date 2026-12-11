@@ -6,9 +6,10 @@ window.GZScene = (() => {
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const QUALITY = {
-    low: { buildings: 6000, cloud: 3500, debris: 1500, groundPx: 1024, dpr: 1, aa: false },
-    medium: { buildings: 16000, cloud: 7000, debris: 4000, groundPx: 2048, dpr: 1.25, aa: true },
-    high: { buildings: 32000, cloud: 12000, debris: 8000, groundPx: 4096, dpr: 2, aa: true },
+    // buildings = real OSM footprints to load, filler = extra generated ones, pieces = breakable wall/roof pieces
+    low: { buildings: 8000, filler: 3000, pieces: 70000, trees: 5000, cloud: 3500, debris: 1500, dust: 300, realR: 1800, groundPx: 1024, widePx: 512, terrPx: 256, dpr: 1, aa: false },
+    medium: { buildings: 22000, filler: 7000, pieces: 200000, trees: 16000, cloud: 7000, debris: 4000, dust: 700, realR: 3200, groundPx: 1536, widePx: 1024, terrPx: 384, dpr: 1.25, aa: true },
+    high: { buildings: 50000, filler: 14000, pieces: 450000, trees: 40000, cloud: 12000, debris: 8000, dust: 1200, realR: 5000, groundPx: 2560, widePx: 1024, terrPx: 512, dpr: 2, aa: true },
   };
 
   // Blackbody colour (Tanner Helland's fit), linear-ish RGB 0..1.
@@ -82,177 +83,8 @@ window.GZScene = (() => {
     sky.frustumCulled = false; sky.renderOrder = -10;
     scene.add(sky);
 
-    // ---------- ground: a polar grid, fine at the centre (for the crater) and coarse to the horizon ----------
-    const groundGeo = (() => {
-      const NR = 150, NS = 128, pos = [], idx = [];
-      pos.push(0, 0, 0);
-      for (let i = 1; i <= NR; i++) {
-        const r = 8 * Math.pow(400000 / 8, (i - 1) / (NR - 1));
-        for (let j = 0; j < NS; j++) { const a = j / NS * Math.PI * 2; pos.push(Math.cos(a) * r, 0, Math.sin(a) * r); }
-      }
-      for (let j = 0; j < NS; j++) idx.push(0, 1 + ((j + 1) % NS), 1 + j);
-      for (let i = 1; i < NR; i++) for (let j = 0; j < NS; j++) {
-        const a = 1 + (i - 1) * NS + j, b = 1 + (i - 1) * NS + ((j + 1) % NS), c = a + NS, d = b + NS;
-        idx.push(a, b, d, a, d, c);
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-      g.setIndex(idx);
-      return g;
-    })();
-    const groundU = {
-      uMap: { value: null }, uHas: { value: 0 }, uG: { value: 5000 }, uLand: { value: new THREE.Color(0.32, 0.31, 0.27) },
-      uCrR: { value: 0 }, uCrD: { value: 0 }, uCrT: { value: 0 }, uBurnR: { value: 0 }, uFireR: { value: 0 }, uTm: { value: 0.1 },
-      uShockG: { value: 0 }, uVitR: { value: 0 },
-    };
-    const ground = new THREE.Mesh(groundGeo, mat({
-      uniforms: groundU,
-      vertexShader: COMMON + `uniform float uCrR, uCrD, uCrT; varying vec3 vW; varying vec3 vN;
-        float crater(float r){
-          if (uCrR <= 0.0) return 0.0;
-          float k = smoothstep(uCrT, uCrT * 6.0, uTime);
-          float x = r / uCrR;
-          float y = x < 1.0 ? -uCrD * (1.0 - x * x) : 0.0;
-          y += uCrD * 0.28 * exp(-pow((x - 1.05) / 0.32, 2.0));
-          return y * k;
-        }
-        void main(){
-          vec3 p = position;
-          float r = length(p.xz);
-          p.y = crater(r);
-          float e = max(r * 0.01, 2.0);
-          float dy = crater(r + e) - crater(max(r - e, 0.0));
-          vec2 dir = r > 0.01 ? p.xz / r : vec2(1.0, 0.0);
-          vN = normalize(vec3(-dir.x * dy / (2.0 * e), 1.0, -dir.y * dy / (2.0 * e)));
-          vW = (modelMatrix * vec4(p, 1.0)).xyz;
-          gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
-        }`,
-      fragmentShader: COMMON + `uniform sampler2D uMap; uniform float uHas, uG, uBurnR, uFireR, uTm, uShockG, uVitR, uCrR; uniform vec3 uLand;
-        varying vec3 vW; varying vec3 vN;
-        void main(){
-          vec2 uv = vW.xz / (2.0 * uG) + 0.5;
-          float edge = max(abs(vW.x), abs(vW.z)) / uG;
-          vec3 base = uLand * (0.85 + 0.3 * noise3(vec3(vW.xz / 900.0, 0.0)));
-          if (uHas > 0.5 && edge < 1.0) base = mix(texture2D(uMap, uv).rgb, base, smoothstep(0.9, 1.0, edge));
-          float r = length(vW.xz);
-          float tb = smoothstep(uTm, uTm * 8.0, uTime);
-          base *= 1.0 - 0.75 * tb * smoothstep(uBurnR, uBurnR * 0.55, r);         // charred by the thermal pulse
-          base = mix(base, vec3(0.05, 0.045, 0.04), tb * smoothstep(uVitR, uVitR * 0.8, r)); // fused under the fireball
-          if (uCrR > 0.0) base = mix(base, vec3(0.2, 0.17, 0.14), smoothstep(uCrR * 1.5, uCrR * 1.1, r) * smoothstep(uTm, uTm * 6.0, uTime));
-          base = mix(base, base * vec3(0.9, 0.8, 0.68), 0.35 * step(r, uShockG));   // dust after the shock passes
-          vec3 c = base * lightAt(normalize(vN), vW);
-          // fires in the ignition zone, flickering cell by cell
-          vec2 cell = floor(vW.xz / 55.0);
-          float h = hash3(vec3(cell, 3.0));
-          float fireOn = step(0.82, h) * step(r, uFireR) * smoothstep(2.0 + 30.0 * hash3(vec3(cell, 9.0)), 12.0 + 40.0 * h, uTime);
-          vec2 f = fract(vW.xz / 55.0) - 0.5;
-          c += vec3(4.0, 1.4, 0.3) * fireOn * (0.6 + 0.4 * sin(uTime * 7.0 + h * 40.0)) * smoothstep(0.5, 0.1, length(f));
-          gl_FragColor = vec4(finish(c, vW), 1.0);
-        }`,
-    }));
-    ground.frustumCulled = false;
-    scene.add(ground);
-
-    // ---------- buildings (one instanced draw) ----------
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1); boxGeo.translate(0, 0.5, 0);
-    const bGeo = new THREE.InstancedBufferGeometry();
-    bGeo.index = boxGeo.index;
-    bGeo.setAttribute("position", boxGeo.getAttribute("position"));
-    bGeo.setAttribute("normal", boxGeo.getAttribute("normal"));
-    const bAttr = { iA: new THREE.InstancedBufferAttribute(new Float32Array(Q.buildings * 4), 4), iB: new THREE.InstancedBufferAttribute(new Float32Array(Q.buildings * 4), 4), iC: new THREE.InstancedBufferAttribute(new Float32Array(Q.buildings * 4), 4) };
-    for (const k in bAttr) bGeo.setAttribute(k, bAttr[k]);
-    bGeo.instanceCount = 0;
-    const bU = { uQ3: { value: 8 }, uTm: { value: 0.1 } };
-    const buildings = new THREE.Mesh(bGeo, mat({
-      uniforms: bU,
-      vertexShader: COMMON + `attribute vec4 iA, iB, iC; uniform float uQ3, uTm;
-        varying vec3 vW, vN, vAlb; varying vec2 vF; varying float vAO, vFire, vChar, vGlow;
-        vec3 rotY(vec3 v, float a){ float c = cos(a), s = sin(a); return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
-        void main(){
-          float seed = iA.w, ta = iC.x, psi = iC.y, q = iC.z, tv = iC.w;
-          if (uTime >= tv) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } // vaporized by the fireball
-          float tt = uTime - ta;
-          // each building has its own strength: light frame houses fail at ~3 psi, concrete towers at ~12
-          float strength = mix(2.5, 12.0, hash1(seed * 6.1) * smoothstep(4.0, 60.0, iB.y) * 0.7 + 0.3 * hash1(seed * 8.3));
-          float sev = smoothstep(strength, strength * 2.2, psi);
-          float fall = 0.35 + sqrt(iB.y / 4.9) * (0.8 + 0.6 * hash1(seed * 3.1));
-          float k = tt > 0.0 ? smoothstep(0.0, fall, tt) : 0.0;
-          float hs = mix(1.0, 1.0 - sev * (0.8 + 0.17 * hash1(seed * 7.7)), k);
-          float tilt = k * 0.45 * smoothstep(strength * 0.5, strength, psi) * (1.0 - sev) * hash1(seed * 5.3);
-          vec3 lp = vec3(position.x * iB.x, position.y * iB.y * hs, position.z * iB.z);
-          vec3 ln = normal;
-          vF = vec2(position.x * iB.x + position.z * iB.z, position.y * iB.y);
-          vAO = mix(0.55, 1.0, clamp(lp.y / 14.0, 0.0, 1.0));
-          lp = rotY(lp, iA.z); ln = rotY(ln, iA.z);
-          // lean away from ground zero, pivoting on the base
-          vec2 rad = normalize(iA.xy + vec2(1e-3));
-          float al = dot(lp.xz, rad), ca = cos(tilt), sa = sin(tilt);
-          float nal = al * ca + lp.y * sa, nup = -al * sa + lp.y * ca;
-          lp.xz += rad * (nal - al); lp.y = nup;
-          float nl = dot(ln.xz, rad); float nnl = nl * ca + ln.y * sa; ln.y = -nl * sa + ln.y * ca; ln.xz += rad * (nnl - nl);
-          vec3 w = vec3(iA.x, 0.0, iA.y) + lp;
-          w.xz += rad * k * sev * (4.0 + 10.0 * hash1(seed));
-          vW = w; vN = normalize(ln);
-          float s = hash1(seed * 1.7);
-          vAlb = s < 0.55 ? vec3(0.55, 0.53, 0.5) : s < 0.8 ? vec3(0.62, 0.56, 0.46) : s < 0.93 ? vec3(0.36, 0.42, 0.48) : vec3(0.5, 0.36, 0.3);
-          vAlb *= 0.85 + 0.3 * hash1(seed * 9.1);
-          float tb = smoothstep(uTm, uTm * 8.0, uTime);
-          vChar = tb * smoothstep(uQ3 * 0.8, uQ3 * 3.0, q);
-          vGlow = smoothstep(uQ3 * 25.0, uQ3 * 90.0, q) * exp(-max(uTime - uTm, 0.0) / (uTm * 25.0 + 2.0)) * step(uTm * 0.3, uTime);
-          float tf = 3.0 + 40.0 * hash1(seed * 2.3);
-          vFire = step(0.7, hash1(seed * 4.4)) * smoothstep(uQ3 * 1.1, uQ3 * 1.6, q) * smoothstep(tf, tf + 15.0, uTime);
-          gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
-        }`,
-      fragmentShader: COMMON + `varying vec3 vW, vN, vAlb; varying vec2 vF; varying float vAO, vFire, vChar, vGlow;
-        void main(){
-          vec3 n = normalize(vN);
-          vec3 alb = vAlb;
-          float win = 0.0;
-          if (abs(n.y) < 0.5) {
-            win = step(0.42, fract(vF.y / 3.4)) * step(0.28, fract(vF.x / 3.1));
-            alb = mix(alb, vec3(0.16, 0.2, 0.24), win * 0.75);
-          }
-          alb *= 1.0 - 0.82 * vChar;
-          vec3 c = alb * lightAt(n, vW) * vAO;
-          // fire behind some windows, flickering floor by floor
-          float fl = floor(vF.y / 3.4) + floor(vF.x / 3.1) * 7.0;
-          float burning = vFire * win * step(0.55, hash1(fl + vW.x * 0.013));
-          c += vec3(3.2, 1.2, 0.25) * burning * (0.55 + 0.45 * sin(uTime * (6.0 + 5.0 * hash1(fl)) + fl));
-          c += vec3(6.0, 2.6, 0.9) * vGlow;
-          gl_FragColor = vec4(finish(c, vW), 1.0);
-        }`,
-    }));
-    buildings.frustumCulled = false;
-    scene.add(buildings);
-
-    // ---------- debris (points thrown by the blast, ballistic) ----------
-    const dGeo = new THREE.BufferGeometry();
-    const dO = new Float32Array(Q.debris * 4), dV = new Float32Array(Q.debris * 4);
-    dGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(Q.debris * 3), 3));
-    dGeo.setAttribute("aO", new THREE.BufferAttribute(dO, 4));
-    dGeo.setAttribute("aV", new THREE.BufferAttribute(dV, 4));
-    dGeo.setDrawRange(0, 0);
     const uProj = { value: 600 };
-    const debris = new THREE.Points(dGeo, mat({
-      uniforms: { uProj },
-      vertexShader: COMMON + `attribute vec4 aO, aV; uniform float uProj; varying vec3 vW; varying float vA;
-        void main(){
-          float tau = uTime - aO.w;
-          if (tau <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
-          // flight time to the ground
-          float tg = (aV.y + sqrt(aV.y * aV.y + 19.6 * aO.y)) / 9.8;
-          float tc = min(tau, tg);
-          vec3 p = aO.xyz + aV.xyz * tc + vec3(0.0, -4.9 * tc * tc, 0.0);
-          vW = p; vA = 1.0;
-          vec4 mv = viewMatrix * vec4(p, 1.0);
-          gl_Position = projectionMatrix * mv;
-          gl_PointSize = clamp(aV.w * uProj / -mv.z, 1.2, 24.0);
-        }`,
-      fragmentShader: COMMON + `varying vec3 vW; varying float vA;
-        void main(){ vec3 c = vec3(0.16, 0.14, 0.12) * lightAt(vec3(0.0, 1.0, 0.0), vW); gl_FragColor = vec4(finish(c, vW), 1.0); }`,
-    }));
-    debris.frustumCulled = false;
-    scene.add(debris);
+    const city = GZCity.create(THREE, scene, { U, mat, COMMON, Q, uProj });
 
     // ---------- fireball ----------
     const fbU = { uT: { value: new THREE.Color() }, uI: { value: 0 }, uA: { value: 1 }, uSeedT: { value: 0 } };
@@ -318,8 +150,8 @@ window.GZScene = (() => {
       return new THREE.CanvasTexture(c);
     })();
     const cGeo = new THREE.BufferGeometry();
-    const cP = new Float32Array(Q.cloud * 4), cS = new Float32Array(Q.cloud * 4);
-    cGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(Q.cloud * 3), 3));
+    const cP = new Float32Array((Q.cloud + Q.dust) * 4), cS = new Float32Array((Q.cloud + Q.dust) * 4);
+    cGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array((Q.cloud + Q.dust) * 3), 3));
     cGeo.setAttribute("aP", new THREE.BufferAttribute(cP, 4));
     cGeo.setAttribute("aS", new THREE.BufferAttribute(cS, 4));
     const cU = {
@@ -386,6 +218,14 @@ window.GZScene = (() => {
             size = uCapR * 0.28;
             alpha = uPile * 0.32 * (1.0 - rr * 0.8);
             col = vec3(1.0); shade = 1.05;
+          } else if (kind > 5.5) {     // dust from a collapsing building
+            float age = uTime - c - 0.4;
+            float grow = 1.0 - exp(-max(age, 0.0) / 9.0);
+            vec2 out2 = normalize(vec2(a, b) + vec2(1e-3)) * grow * (10.0 + 25.0 * seed);
+            p = vec3(a + out2.x + (seed - 0.5) * aS.y, aS.z + 6.0 + grow * (12.0 + 30.0 * seed), b + out2.y + (fract(seed * 7.3) - 0.5) * aS.y);
+            size = (aS.y * 1.4 + 18.0) * (0.5 + 1.5 * grow);
+            alpha = step(0.0, age) * smoothstep(0.0, 1.5, age) * 0.6 * (1.0 - smoothstep(90.0, 500.0, age));
+            col = mix(vec3(0.62, 0.58, 0.52), vec3(0.5, 0.45, 0.38), seed); shade = 0.85;
           } else {                     // smoke from fires
             float phi = a * 6.2832, r0 = sqrt(b) * uFireR;
             float t0 = 15.0 + 60.0 * c;
@@ -471,115 +311,29 @@ window.GZScene = (() => {
     const camPos = new THREE.Vector3(), tmp = new THREE.Vector3();
     let camAz = 0; // azimuth the scripted views look from (radians)
 
-    // Ground texture: tile classes painted in realistic colours.
-    function paintGround(reg, density) {
-      if (!reg || !reg.ok || !reg.clean) { groundU.uHas.value = 0; return null; }
-      const { canvas, ctx, size, mpp } = reg;
-      const img = ctx.getImageData(0, 0, size, size), d = img.data;
-      const cls = new Uint8Array(size * size);
-      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        const c = GZMap.classify(d[i], d[i + 1], d[i + 2]);
-        cls[p] = c;
-        const n = (Math.sin(p * 12.9898) * 43758.5453) % 1 * 0.08;
-        let r, g, b;
-        if (c === 1) { r = 0.11; g = 0.17; b = 0.22; }
-        else if (c === 2) { r = 0.22; g = 0.3; b = 0.16; }
-        else if (c === 3) { r = 0.2; g = 0.2; b = 0.21; }
-        else if (c === 4) { r = 0.46; g = 0.44; b = 0.41; }
-        else { r = 0.36; g = 0.35; b = 0.31; }
-        d[i] = (r + n) * 255; d[i + 1] = (g + n) * 255; d[i + 2] = (b + n) * 255;
-      }
-      const out = document.createElement("canvas"); out.width = out.height = size;
-      out.getContext("2d").putImageData(img, 0, 0);
-      const tex = new THREE.CanvasTexture(out);
-      tex.flipY = false; tex.anisotropy = 4; tex.colorSpace = THREE.NoColorSpace;
-      tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
-      if (groundU.uMap.value) groundU.uMap.value.dispose();
-      groundU.uMap.value = tex; groundU.uHas.value = 1;
-      return { cls, size, mpp };
-    }
-
     // Seeded random so a scene rebuilds identically.
     function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
     function setup(f, o) {
       fx = f; opt = o;
       const rr = fx.rings;
-      G = clamp(Math.max(rr.psi1 * 1.15, rr.psi5 * 2.2, 2500), 2500, 45000);
-      groundU.uG.value = G;
-      const geo = o.region ? paintGround(o.region, o.density) : (groundU.uHas.value = 0, null);
+      G = GZCity.extent(fx).G;
       const rand = rng(Math.round(o.lat * 1e4) ^ Math.round(o.lon * 1e4) * 31);
-      const gauss = () => { const u = rand() || 1e-9, v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(6.2832 * v); };
-
-      // buildings: importance-sampled toward ground zero so the detail is where the action is
-      const N = Q.buildings, A = bAttr.iA.array, B = bAttr.iB.array, C = bAttr.iC.array;
-      const r0 = 30, lnG = Math.log(G / r0), Rf = fx.Rfb, top = fx.rings;
-      const gridAng = (o.gridDeg || 0) * Math.PI / 180;
-      let n = 0;
-      const fbTimeTo = (dist) => { // first time the fireball reaches a point dist from the burst
-        if (dist > Rf * 1.12) return 1e9;
-        let lo = 0, hi = 30 * fx.tMax;
-        if (fx.fireballR(hi) < dist) return 1e9;
-        for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (fx.fireballR(m) >= dist) hi = m; else lo = m; }
-        return hi;
-      };
-      for (let tries = 0; n < N && tries < N * 10; tries++) {
-        const u = rand();
-        const r = u < 0.7 ? G * Math.sqrt(rand()) : r0 * Math.exp(lnG * rand());
-        const th = rand() * 6.2832, x = Math.cos(th) * r, z = Math.sin(th) * r;
-        if (geo) {
-          const px = Math.floor(x / geo.mpp + geo.size / 2), py = Math.floor(z / geo.mpp + geo.size / 2);
-          if (px < 0 || py < 0 || px >= geo.size || py >= geo.size) continue;
-          const c = geo.cls[py * geo.size + px];
-          if (c === 1 || c === 2 || (c === 3 && geo.mpp < 12)) continue;
-        }
-        const dens = o.density(x, -z); // people / km² (north = -z)
-        if (rand() > clamp(dens / 5000, 0.03, 1)) continue;
-        const nloc = N * (0.7 / (Math.PI * G * G) + 0.3 / (2 * Math.PI * Math.max(r, r0) ** 2 * lnG));
-        const fp = clamp(0.55 / Math.sqrt(nloc), 10, 160);
-        const w = fp * (0.55 + 0.55 * rand()), dpt = fp * (0.55 + 0.55 * rand());
-        const hMed = 7 + 38 * clamp(dens / 18000, 0, 1.6);
-        let h = clamp(hMed * Math.exp(0.55 * gauss()), 4, 380);
-        if (dens > 12000 && rand() < 0.07) h = clamp(h * 3, 60, 440);
-        const rot = rand() < 0.7 ? gridAng + (rand() - 0.5) * 0.12 : rand() * 3.1416;
-        const psi = fx.pGround(r), q = fx.Q(r);
-        const dist = Math.hypot(r, Math.max(fx.hob - Math.min(h, fx.hob), 0));
-        A.set([x, z, rot, rand() * 100], n * 4);
-        B.set([w, h, dpt, 0], n * 4);
-        C.set([fx.arrivalGround(r), psi, q, fbTimeTo(dist)], n * 4);
-        n++;
-      }
-      bGeo.instanceCount = n;
-      for (const k in bAttr) bAttr[k].needsUpdate = true;
-      bU.uQ3.value = fx.Q3; bU.uTm.value = fx.tMax;
-
-      // debris from the buildings that took more than 6 psi
-      let m = 0;
-      for (let i = 0; i < n && m < Q.debris; i++) {
-        const psi = C[i * 4 + 1];
-        if (psi < 6) continue;
-        const per = Math.min(4, 1 + Math.floor(psi / 15));
-        for (let j = 0; j < per && m < Q.debris; j++, m++) {
-          const x = A[i * 4], z = A[i * 4 + 1], h = B[i * 4 + 1] * rand();
-          const r = Math.hypot(x, z) || 1, sp = (8 + 9 * Math.sqrt(psi)) * (0.3 + rand());
-          dO.set([x + (rand() - 0.5) * B[i * 4], h, z + (rand() - 0.5) * B[i * 4 + 2], C[i * 4] + rand() * 0.3], m * 4);
-          dV.set([x / r * sp + (rand() - 0.5) * 8, 4 + rand() * 25, z / r * sp + (rand() - 0.5) * 8, 0.6 + rand() * 2.5], m * 4);
-        }
-      }
-      dGeo.attributes.aO.needsUpdate = dGeo.attributes.aV.needsUpdate = true;
-      dGeo.setDrawRange(0, m);
+      const { dust } = city.setup(fx, o, rand);
 
       // cloud particles: [kind, a, b, c] and [seed, size, shade, -]
-      const NC = Q.cloud;
+      const NC = Q.cloud + Q.dust;
       const split = [0.36, 0.16, 0.2, 0.18, 0.04, 0.06];
       let k = 0;
       split.forEach((fr, kind) => {
-        const cnt = Math.round(NC * fr);
+        const cnt = Math.round(Q.cloud * fr);
         for (let i = 0; i < cnt && k < NC; i++, k++) {
           cP.set([kind, rand(), rand(), rand()], k * 4);
           cS.set([rand(), rand(), rand(), 0], k * 4);
         }
       });
+      // dust thrown up where buildings collapse: [6, x, z, arrival] and [seed, size, base height, -]
+      for (const [x, z, ta, size, base] of dust) { if (k >= NC) break; cP.set([6, x, z, ta], k * 4); cS.set([rand(), size, base, 0], k * 4); k++; }
       cGeo.attributes.aP.needsUpdate = cGeo.attributes.aS.needsUpdate = true;
       cGeo.setDrawRange(0, k);
       cU.uTop.value = fx.top;
@@ -589,9 +343,6 @@ window.GZScene = (() => {
       cU.uFireR.value = Math.min(rr.burn3 * 0.85, G);
       cU.uRise.value = 80 + 40 * Math.pow(fx.W / 1000, 0.1);
 
-      groundU.uCrR.value = fx.craterR; groundU.uCrD.value = fx.craterD; groundU.uCrT.value = fx.tMax * 0.5;
-      groundU.uBurnR.value = fx.rings.burn3 * 0.9; groundU.uFireR.value = Math.min(rr.burn3 * 0.85, G);
-      groundU.uTm.value = fx.tMax; groundU.uVitR.value = fx.hob < fx.Rfb ? Math.sqrt(Math.max(0, fx.Rfb ** 2 - fx.hob ** 2)) * 0.9 : 0;
 
       // delivery geometry
       camAz = (o.windDeg || 0) * Math.PI / 180 + Math.PI / 2; // look across the wind
@@ -632,20 +383,29 @@ window.GZScene = (() => {
       cam.view = v; cam.free = false;
       if (!fx) return;
       const rr = fx.rings, top = fx.top;
-      const dir = (d, h) => [Math.cos(camAz) * d, h, Math.sin(camAz) * d];
-      if (v === "street") {
-        const d = clamp(Math.max(rr.psi1 * 0.85, rr.burn1 * 0.7), 1500, 40000);
-        cam.pos = dir(d, 45); cam.look = [0, Math.min(top * 0.3, d * 0.3), 0]; cam.fov = 64;
-      } else if (v === "distant") {
-        const d = clamp(Math.max(top * 2.1, rr.psi1 * 1.3), 4000, 160000);
-        cam.pos = dir(d, 400); cam.look = [0, top * 0.5, 0]; cam.fov = 50;
-      } else if (v === "aerial") {
-        const d = clamp(rr.psi5 * 2.6, 1200, 40000);
-        cam.pos = [Math.cos(camAz + 0.5) * d, d * 0.95, Math.sin(camAz + 0.5) * d]; cam.look = [0, 0, 0]; cam.fov = 55;
-      } else if (v === "close") {
-        const d = clamp(Math.max(rr.psi20 * 1.6, fx.Rfb * 3.5), 600, 30000);
-        cam.pos = dir(d, 30); cam.look = [0, Math.max(fx.hob, fx.Rfb * 0.6), 0]; cam.fov = 60;
-      }
+      const place = (az, near = 1) => {
+        const dir = (d, h) => [Math.cos(az) * d * near, h, Math.sin(az) * d * near];
+        if (v === "street") {
+          const d = clamp(Math.max(rr.psi1 * 0.85, rr.burn1 * 0.7), 1500, 40000);
+          cam.pos = dir(d, 45); cam.look = [0, Math.min(top * 0.3, d * 0.3), 0]; cam.fov = 64;
+        } else if (v === "distant") {
+          const d = clamp(Math.max(top * 2.1, rr.psi1 * 1.3), 4000, 160000);
+          cam.pos = dir(d, 400); cam.look = [0, top * 0.5, 0]; cam.fov = 50;
+        } else if (v === "aerial") {
+          const d = clamp(rr.psi5 * 2.6, 1200, 40000);
+          cam.pos = [Math.cos(az + 0.5) * d, d * 0.95, Math.sin(az + 0.5) * d]; cam.look = [0, 0, 0]; cam.fov = 55;
+        } else if (v === "close") {
+          const d = clamp(Math.max(rr.psi20 * 1.6, fx.Rfb * 3.5), 600, 30000);
+          cam.pos = dir(d, 30); cam.look = [0, Math.max(fx.hob, fx.Rfb * 0.6), 0]; cam.fov = 60;
+        }
+        // stand on the roofs, not inside a building
+        cam.pos[1] = Math.max(cam.pos[1] + city.terrainAt(cam.pos[0], cam.pos[2]), city.clearAt(cam.pos[0], cam.pos[2], 40) + 12);
+        return city.sees(cam.pos[0], cam.pos[1], cam.pos[2], 0, v === "distant" ? Math.max(fx.hob, 300) : 25, 0);
+      };
+      // try directions around the preferred one (then closer in) until the hills don't hide ground zero
+      let ok = false;
+      for (const near of [1, 0.75, 0.55]) for (let k = 0; k < 16 && !ok; k++) ok = place(camAz + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * Math.PI / 8, near);
+      if (!ok) place(camAz);
       const p = new THREE.Vector3(...cam.pos), l = new THREE.Vector3(...cam.look);
       const off = p.clone().sub(l);
       cam.target.copy(l); cam.dist = off.length();
@@ -690,7 +450,7 @@ window.GZScene = (() => {
         camera.lookAt(tmp);
       } else {
         camPos.set(Math.cos(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.sin(cam.yaw) * Math.cos(cam.pitch)).multiplyScalar(cam.dist).add(cam.target);
-        camPos.y = Math.max(camPos.y, 2);
+        camPos.y = Math.max(camPos.y, city.terrainAt(camPos.x, camPos.z) + 2);
         camera.position.copy(camPos);
         camera.fov = cam.fov;
         camera.lookAt(cam.target);
@@ -704,8 +464,8 @@ window.GZScene = (() => {
         shake = dt > 0 && dt < 6 ? clamp(Math.log(1 + p * 4) * 0.012, 0, 0.05) * Math.exp(-dt * 1.2) : 0;
         if (shake > 0) { camera.rotation.x += (Math.sin(t * 91) + Math.sin(t * 57)) * shake; camera.rotation.y += Math.sin(t * 73) * shake; }
       }
-      const dist = camera.position.length();
-      camera.near = clamp(Math.min(dist, camera.position.y + 50) * 0.004, 0.5, 300);
+      const dist = camera.position.length(), above = camera.position.y - city.terrainAt(camera.position.x, camera.position.z);
+      camera.near = clamp(Math.min(dist, above + 50) * 0.004, 0.5, 300);
       camera.far = 1.2e6;
       camera.updateProjectionMatrix();
     }
@@ -752,6 +512,7 @@ window.GZScene = (() => {
         fireball.scale.set(R, R * (t > 3 * fx.tMax ? 0.9 : 1), R);
         const [r, g, b] = blackbody(T);
         const I = (1.6 + 9 * Math.sqrt(P)) * (0.35 + 0.65 * fadeA);
+        fireball.material.depthWrite = fadeA > 0.9; // a fading fireball must not hide the glowing cloud around it
         fbU.uT.value.setRGB(r, g, b); fbU.uI.value = I; fbU.uA.value = Math.min(1, fadeA * 1.4); fbU.uSeedT.value = t * 0.6 / Math.max(fx.tMax, 0.05);
       }
       // the fireball as a light source (and the sky / exposure response)
@@ -786,7 +547,8 @@ window.GZScene = (() => {
         wilson.position.set(0, fx.hob, 0); wilson.scale.setScalar(Math.max(Rs * 0.82, fx.Rfb * 1.6));
         wcU.uA.value = smooth(tW0, tW0 * 1.4 + 0.05, t) * (1 - smooth(tW1, tW1 * 2.2, t)) * 0.75;
       }
-      groundU.uShockG.value = Math.sqrt(Math.max(0, Rs * Rs - fx.hob * fx.hob));
+      const shockG = Math.sqrt(Math.max(0, Rs * Rs - fx.hob * fx.hob));
+      city.setShockGround(shockG);
 
       // cloud
       const wind = (opt.windKmh || 0) / 3.6 * Math.max(t, 0) * 0.55;
@@ -796,7 +558,7 @@ window.GZScene = (() => {
       cU.uCapR.value = cl.r; cU.uCapV.value = cl.v;
       cU.uStemR.value = Math.max(cl.r * 0.16, fx.Rfb * 0.25) * (0.7 + 0.5 * fx.contact);
       cU.uStemFill.value = t > 2 * fx.tMax ? (t - 2 * fx.tMax) * cU.uRise.value * 1.3 : 0;
-      cU.uSurge.value = groundU.uShockG.value;
+      cU.uSurge.value = shockG;
       cU.uCA.value = smooth(4 * fx.tMax, 25 * fx.tMax, t) * 0.75;
       cU.uRoll.value = Math.log(1 + Math.max(t, 0) / (0.15 * fx.riseTau + 0.5)) * 2.6;
       const tg = 3 + 4 * Math.pow(fx.W, 0.2);
@@ -806,7 +568,6 @@ window.GZScene = (() => {
       cU.uEarly.value = 0.75 * Math.exp(-t / (tg * 3));
       cU.uPile.value = opt.humid ? smooth(0.06 * fx.riseTau, 0.15 * fx.riseTau, t) * (1 - smooth(0.4 * fx.riseTau, 1.2 * fx.riseTau, t)) : 0;
       cloud.visible = t > 0;
-      debris.visible = buildings.visible = true;
 
       placeCamera(t);
       const vh = renderer.domElement.height / renderer.getPixelRatio();
@@ -834,7 +595,8 @@ window.GZScene = (() => {
         const p = camera.position, rc = Math.hypot(p.x, p.z), R = Math.hypot(rc, p.y - fx.hob);
         return { R, rc, arrival: fx.arrival(R), psi: fx.pAir(R) };
       },
-      stats() { return { buildings: bGeo.instanceCount, debris: dGeo.drawRange.count, cloud: cGeo.drawRange.count, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
+      stats() { return { ...city.stats(), cloud: cGeo.drawRange.count, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
+      quality: Q,
     };
     window.addEventListener("resize", resize);
     resize();

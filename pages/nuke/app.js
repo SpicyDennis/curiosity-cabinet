@@ -308,25 +308,30 @@
     const rr = f.rings;
     const Rc = Math.max(rr.psi1, rr.burn1, rr.rad100, rr.fireball, 200) * 1.05;
     const analysis = M.region(lat0, lon0, Rc, 512);
-    let ground = null;
+    let world = null;
     if (scene) {
       setView3d(true);
       $("loading3d").hidden = false;
-      const G = clamp(Math.max(rr.psi1 * 1.15, rr.psi5 * 2.2, 2500), 2500, 45000);
-      ground = M.region(lat0, lon0, G, { low: 1024, medium: 1536, high: 2560 }[S.quality]);
+      world = loadWorld(f, lat0, lon0, () => shot === myShot);
     }
     const reg = await analysis;
     if (shot !== myShot) return;
     shot.cas = casualties(f, lat0, lon0, reg);
     renderLegend(shot);
     if (scene) {
-      const greg = await ground;
+      const w = await world;
       if (shot !== myShot) return;
+      loadMsg("Building the city…");
+      await new Promise((r) => setTimeout(r, 30)); // let the message paint
       const kx = 111320 * Math.cos(lat0 * Math.PI / 180);
+      const t0b = performance.now();
       scene.setup(f, {
-        lat: lat0, lon: lon0, region: greg, delivery: S.delivery, windDeg: S.windDeg, windKmh: S.windKmh, humid: S.humid,
+        lat: lat0, lon: lon0, ...w, delivery: S.delivery, windDeg: S.windDeg, windKmh: S.windKmh, humid: S.humid,
         density: (e, n) => D.density(lat0 + n / 110570, lon0 + e / kx),
       });
+      shot.buildMs = performance.now() - t0b;
+      shot.world = scene.stats();
+      $("worldNote").textContent = worldNote(shot.world, w);
       $("loading3d").hidden = true;
       shot.events = events(f, S.delivery === "plane" ? -scene.deliveryStart - 6 : 0);
       if (!keepTime) { t = tPrev = scene.deliveryStart; playing = true; boomed = false; }
@@ -336,6 +341,34 @@
     dirty = true;
   }
   $("detonate").addEventListener("click", () => { audio(); detonate(false); });
+
+  // Everything the 3D city needs, fetched in parallel: map rasters (near and wide), elevation (near and
+  // wide) and real OSM buildings. Any piece that fails is left out and the city is built without it.
+  const loadMsg = (s) => { $("loading3d").firstElementChild.textContent = s; };
+  async function loadWorld(f, lat, lon, alive) {
+    const Q = scene.quality, { G, Gw } = GZCity.extent(f);
+    const parts = { map: "…", terrain: "…", buildings: "…" };
+    const show = () => alive() && loadMsg(`Loading the real city · map ${parts.map} · terrain ${parts.terrain} · buildings ${parts.buildings}`);
+    show();
+    const timeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+    const region = M.region(lat, lon, G, Q.groundPx).then((r) => { parts.map = "✓"; show(); return r; });
+    const wide = M.region(lat, lon, Gw, Q.widePx);
+    const terr = GZWorld.terrain(lat, lon, G * 1.02, Q.terrPx).catch(() => null);
+    const terrW = terr.then((t) => GZWorld.terrain(lat, lon, Gw, 256, t ? t.h0 : undefined)).catch(() => null)
+      .then((t) => { parts.terrain = t ? "✓" : "none"; show(); return t; });
+    const real = timeout(GZWorld.buildings(lat, lon, Math.min(G, Q.realR), Q.buildings, (d, n) => { parts.buildings = `${d}/${n} tiles`; show(); }).catch((e) => { console.warn(e); return null; }), 25000)
+      .then((r) => { parts.buildings = r ? `${r.list.length.toLocaleString()}` : "unavailable"; show(); return r; });
+    const [a, b, c, d, e] = await Promise.all([region, wide, terr, terrW, real]);
+    return { region: a, wide: b, terr: c, terrW: d, real: e };
+  }
+  function worldNote(st, w) {
+    const parts = [];
+    if (st.real) parts.push(`${st.real.toLocaleString()} real buildings from OpenStreetMap${st.covered < Infinity && w.real ? ` within ${fmtDist(st.covered)}` : ""}`);
+    if (st.filler) parts.push(`${st.filler.toLocaleString()} generated beyond that`);
+    parts.push(`${st.pieces.toLocaleString()} breakable pieces`, `${st.trees.toLocaleString()} trees`);
+    if (!w.terr) parts.push("flat ground (elevation unavailable)");
+    return parts.join(" · ") + ".";
+  }
 
   // Narration: what is happening at each moment.
   function events(f, fall) {
@@ -504,7 +537,7 @@
     }
     const cs = scene && view === "3d" ? scene.cameraState() : null;
     $("camInfo").textContent = cs ? (t < cs.arrival ? `Camera ${fmtDist(cs.R)} away · blast arrives in ${fmtT(cs.arrival - t)} at ${cs.psi.toFixed(cs.psi < 1 ? 2 : 1)} psi` : `Camera ${fmtDist(cs.R)} away · blast passed (${cs.psi.toFixed(cs.psi < 1 ? 2 : 1)} psi)`) : "";
-    if (scene && $("perf").open) { const s = scene.stats(); $("perfOut").textContent = `${fps.toFixed(0)} fps · ${s.calls} draw calls · ${(s.tris / 1000).toFixed(0)}k triangles · ${s.buildings.toLocaleString()} buildings · ${s.cloud.toLocaleString()} cloud puffs · ${s.debris.toLocaleString()} debris`; }
+    if (scene && $("perf").open) { const s = scene.stats(); $("perfOut").textContent = `${fps.toFixed(0)} fps · ${s.calls} draw calls · ${(s.tris / 1000).toFixed(0)}k triangles · ${s.buildings.toLocaleString()} buildings in ${s.pieces.toLocaleString()} pieces · ${s.trees.toLocaleString()} trees · ${s.cloud.toLocaleString()} cloud puffs${shot && shot.buildMs ? ` · city built in ${Math.round(shot.buildMs)} ms` : ""}`; }
   }
 
   $("benchBtn").addEventListener("click", () => {

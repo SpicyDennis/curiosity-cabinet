@@ -3,7 +3,11 @@
 // to find water, parks and streets). The 2D map shows them recoloured dark.
 window.GZMap = (() => {
   const TILE = 256;
-  const url = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  // Raster sources: the OSM map, and Terrarium elevation (AWS open data) for the 3D terrain.
+  const SRC = {
+    osm: { url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, maxZ: 18 },
+    terrain: { url: (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`, maxZ: 14 },
+  };
   const lon2x = (lon, z) => (lon + 180) / 360 * TILE * 2 ** z;
   const lat2y = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * 2 ** z; };
   const x2lon = (x, z) => x / (TILE * 2 ** z) * 360 - 180;
@@ -12,10 +16,10 @@ window.GZMap = (() => {
 
   // A shared tile cache with a cap, so panning around the world doesn't grow memory forever.
   const cache = new Map();
-  function tile(z, x, y, onload) {
+  function tile(z, x, y, onload, src = "osm") {
     const n = 2 ** z; x = ((x % n) + n) % n;
     if (y < 0 || y >= n) return null;
-    const key = `${z}/${x}/${y}`;
+    const key = src === "osm" ? `${z}/${x}/${y}` : `${src}/${z}/${x}/${y}`;
     let t = cache.get(key);
     if (t) { cache.delete(key); cache.set(key, t); return t; } // move to most-recent
     t = { img: new Image(), ok: false, err: false, dark: null, waiters: [] };
@@ -25,7 +29,7 @@ window.GZMap = (() => {
     t.img.onload = () => { t.ok = true; done(); };
     t.img.onerror = () => { t.err = true; done(); };
     if (onload) t.waiters.push(onload);
-    t.img.src = url(z, x, y);
+    t.img.src = SRC[src].url(z, x, y);
     cache.set(key, t);
     if (cache.size > 600) cache.delete(cache.keys().next().value);
     return t;
@@ -33,8 +37,8 @@ window.GZMap = (() => {
 
   // Stitch a square of tiles around a point into one canvas. Resolves when every tile has loaded or failed.
   // Returns { canvas, mpp (metres per pixel), ok (some tiles loaded), clean (pixels readable) }.
-  function region(lat, lon, radiusM, maxPx) {
-    let z = 18;
+  function region(lat, lon, radiusM, maxPx, src = "osm") {
+    let z = SRC[src].maxZ;
     while (z > 2 && (2 * radiusM) / mPerPx(lat, z) > maxPx) z--;
     const mpp = mPerPx(lat, z);
     const size = Math.ceil(2 * radiusM / mpp);
@@ -47,7 +51,7 @@ window.GZMap = (() => {
     const jobs = [];
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       jobs.push(new Promise((res) => {
-        const t = tile(z, tx, ty, null);
+        const t = tile(z, tx, ty, null, src);
         if (!t) res(null); else if (t.ok || t.err) res(t); else t.waiters.push(() => res(t));
         setTimeout(() => res(t), 9000);
       }).then((t) => ({ t, tx, ty })));
@@ -61,7 +65,8 @@ window.GZMap = (() => {
     });
   }
 
-  // Classify an OpenStreetMap "standard" pixel: 0 land, 1 water, 2 park/green, 3 street, 4 building footprint.
+  // Classify an OpenStreetMap "standard" pixel: 0 built-up land, 1 water, 2 park/forest/grass, 3 street,
+  // 4 building footprint, 5 farmland, 6 open country.
   // Water #aad3df, parks #c8facc / #add19e, buildings #d9d0c9, roads white, yellow, orange or pink.
   function classify(r, g, b) {
     if (b > r + 25 && g > r + 15) return 1;
@@ -70,6 +75,8 @@ window.GZMap = (() => {
     if (r > 240 && g > 200 && b < 200) return 3;            // primary / secondary roads
     if (r > 215 && g < 175 && b > 130 && b < 185) return 3; // motorways
     if (r > 200 && r < 226 && r - b > 10 && r - b < 24 && r - g < 14) return 4;
+    if (g >= r - 2 && r - b > 16 && g - b > 18 && r > 200) return 5;                      // farmland #eef0d5
+    if (r > 236 && g > 231 && b > 222 && r - b < 14 && r - b > 4) return 6;              // open country #f2efe9
     return 0;
   }
 

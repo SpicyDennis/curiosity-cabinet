@@ -132,6 +132,7 @@
     <div id="stale" hidden>Settings changed. Detonate again to update the death toll and 3D view.</div>
 
     <div id="results"></div>
+    <p class="note" id="worldNote"></p>
 
     <h2>Display</h2>
     <div class="lab"><span>Flash</span></div>
@@ -139,7 +140,7 @@
     <label class="check"><input type="checkbox" id="autoSlow"> Auto slow-motion at the flash</label>
     <label class="check"><input type="checkbox" id="sound"> Sound (the blast arrives late, at the speed of sound)</label>
     <div class="lab"><span>3D quality</span></div>
-    <select id="quality" aria-label="3D quality"><option value="low">Low: 6k buildings</option><option value="medium">Medium: 16k buildings</option><option value="high">High: 32k buildings</option></select>
+    <select id="quality" aria-label="3D quality"><option value="low">Low: real buildings within 1.8 km</option><option value="medium">Medium: real buildings within 3.2 km</option><option value="high">High: real buildings within 5 km</option></select>
     <details id="perf"><summary>Performance</summary><div id="perfOut">Open the 3D view to see frame rate and draw calls.</div>
       <button class="b" id="benchBtn" style="margin-top:6px">Measure frame cost</button> <span id="benchOut" class="mono"></span></details>
 
@@ -150,7 +151,7 @@
       <p><b>Fireball</b>: Taylor–Sedov growth, then the two-maximum thermal pulse (P/Pmax = 2τ²/(1+τ⁴)). The double flash is real: it's how satellites tell a nuclear explosion from lightning.</p>
       <p><b>Casualties</b>: the U.S. Office of Technology Assessment's 1979 overpressure bands, plus burns for people outdoors and prompt radiation, over a population model of each metro area. Water read from the map holds no one. Like NUKEMAP's estimates, these are rough: time of day, shelter and fire storms can move them a lot.</p>
       <p><b>Fallout</b>: idealized dose-rate contours one hour after the burst, scaled by fission yield and wind. Pure fusion makes little fallout, which is why Tsar Bomba was "clean".</p>
-      <p>Map tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Buildings in 3D are generated from the map (streets, parks and water stay clear) and the population density, not traced from real footprints.</p>
+      <p>Map tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Buildings in 3D are real OpenStreetMap footprints and heights (via <a href="https://openfreemap.org">OpenFreeMap</a>); where a building has no mapped height, or beyond the area loaded, heights and filler buildings come from the population density. Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a> on AWS (Mapzen). Hills block the heat flash.</p>
     </details>
   </aside>
 
@@ -187,6 +188,8 @@
 <script src="nuke/physics.js"></script>
 <script src="nuke/cities.js"></script>
 <script src="nuke/map.js"></script>
+<script src="nuke/world.js"></script>
+<script src="nuke/city.js"></script>
 <script src="nuke/scene.js"></script>
 <script src="nuke/app.js"></script>
 <script>
