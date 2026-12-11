@@ -122,7 +122,8 @@
         <div class="bx-stagebtns">
           <button type="button" class="bx-btn" id="bx-hudbtn" title="Show or hide the readouts (H)">Readouts</button>
           <button type="button" class="bx-btn" id="bx-followbtn" title="Keep the round centred">Follow</button>
-          <button type="button" class="bx-btn" id="bx-fit" title="Fit the whole trajectory">Fit</button>
+          <button type="button" class="bx-btn" id="bx-whole" title="Zoom out to the whole structure and the ground (W)">Whole structure</button>
+          <button type="button" class="bx-btn" id="bx-fit" title="Fit the view (double-click also works)">Fit</button>
         </div>
       </div>
       <canvas id="bx-chart"></canvas>
@@ -146,7 +147,7 @@
   <script>
     // Shortcut help at the bottom of the panel.
     document.getElementById("bx-panel").insertAdjacentHTML("beforeend",
-      `<div class="bx-help"><kbd>F</kbd> fire · <kbd>Space</kbd> pause · <kbd>←</kbd><kbd>→</kbd> frame step · <kbd>X</kbd> x-ray · <kbd>T</kbd> thermal · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> views · <kbd>R</kbd> replay · <kbd>H</kbd> readouts.
+      `<div class="bx-help"><kbd>F</kbd> fire · <kbd>Space</kbd> pause · <kbd>←</kbd><kbd>→</kbd> frame step · <kbd>X</kbd> x-ray · <kbd>T</kbd> thermal · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> views · <kbd>R</kbd> replay · <kbd>H</kbd> readouts · <kbd>W</kbd> whole structure. Scroll to zoom and drag to pan in Flight and Impact.
       Scroll to zoom the flight view, drag to pan. Click a value to type it. Hover the impact view to inspect a cell.
       <br><br>Exterior ballistics: RK4 in 3D with G1/G7/sphere drag tables, the US Standard Atmosphere 1976, inverse-square gravity on a curved planet, wind, Coriolis, spin drift, relativistic momentum, ablation and pancake break-up. Terminal ballistics: penetration scaled from published RHA figures (de Marre, Lanz-Odermatt, hydrodynamic limit, Cour-Palais cratering), Kinney-Graham blast, Gurney fragments, Collins et al. impact effects. Figures are approximate.</div>`);
   </script>

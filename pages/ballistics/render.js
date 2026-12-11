@@ -88,16 +88,25 @@ window.BAL = window.BAL || {};
       else buf[y * W + x] = mode === "xray" ? pack(XG[m], XG[m], XG[m]) : pack(MR[m], MG[m], MB[m]);
     }
     offCtx.putImageData(img, 0, 0);
-    // letterbox
-    const sc = Math.min(cw / W, ch / H), ox = (cw - W * sc) / 2, oy = (ch - H * sc) / 2;
-    ctx.fillStyle = "#05070b"; ctx.fillRect(0, 0, cw, ch);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(offCanvas, ox, oy, W * sc, H * sc);
+    // camera: fit the simulated grid, or a free zoom/pan (view.cam: grid-cell centre and zoom factor)
+    const sc0 = Math.min(cw / W, ch / H), cam = view.cam;
+    const sc = cam ? sc0 * cam.z : sc0;
+    const ox = cam ? cw / 2 - cam.x * sc : (cw - W * sc) / 2, oy = cam ? ch / 2 - cam.y * sc : (ch - H * sc) / 2;
     const tx = (x) => ox + x * sc, ty = (y) => oy + y * sc;
     const s = imp.s, cs = imp.cs, p = s.p, xr = mode === "xray";
+    ctx.fillStyle = "#05070b"; ctx.fillRect(0, 0, cw, ch);
+    const outside = ox > 0.5 || oy > 0.5 || ox + W * sc < cw - 0.5 || oy + H * sc < ch - 0.5;
+    if (outside) drawOverview(ctx, imp, tx, ty, ox, oy, sc, cw, ch, mode);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(offCanvas, ox, oy, W * sc, H * sc);
+    if (outside && (W * sc < cw * 0.9 || H * sc < ch * 0.9)) {
+      ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1;
+      ctx.strokeRect(ox - 0.5, oy - 0.5, W * sc + 1, H * sc + 1); ctx.setLineDash([]);
+      if (W * sc > 70) { ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.font = "11px Consolas, monospace"; ctx.fillText("detailed simulation", ox + 3, oy - 4); }
+    }
+    ground(ctx, imp, tx, ty, ox, oy, sc, cw, ch, xr);
 
     ctx.save();
-    ctx.beginPath(); ctx.rect(ox, oy, W * sc, H * sc); ctx.clip();
     // temporary cavity (soft tissue / gel)
     if (view.cavity && p.cav.length) {
       ctx.fillStyle = xr ? "rgba(90,220,255,0.18)" : "rgba(10,4,6,0.55)";
@@ -156,6 +165,18 @@ window.BAL = window.BAL || {};
         ctx.beginPath(); ctx.moveTo(tx(j.x0), ty(j.y0)); ctx.lineTo(tx(j.x), ty(j.y)); ctx.stroke(); ctx.lineCap = "butt";
       }
     }
+    // path beyond the simulated window, and the deepest point below the surface
+    if (s.cont) {
+      const c = s.cont;
+      ctx.strokeStyle = xr ? "rgba(255,90,90,0.9)" : "rgba(255,190,110,0.85)"; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(tx(c.x0), ty(c.y0)); ctx.lineTo(tx(c.x), ty(c.y)); ctx.stroke(); ctx.setLineDash([]);
+      const X = tx(c.x), Y = ty(c.y);
+      ctx.fillStyle = c.stop ? "#ff6b6b" : "#ffd27a";
+      if (c.stop) { ctx.beginPath(); ctx.arc(X, Y, 4, 0, 2 * PI); ctx.fill(); }
+      else { const a = Math.atan2(c.y - c.y0, c.x - c.x0); ctx.beginPath(); ctx.moveTo(X + Math.cos(a) * 8, Y + Math.sin(a) * 8); ctx.lineTo(X + Math.cos(a + 2.5) * 7, Y + Math.sin(a + 2.5) * 7); ctx.lineTo(X + Math.cos(a - 2.5) * 7, Y + Math.sin(a - 2.5) * 7); ctx.fill(); }
+      ctx.font = "11px Consolas, monospace"; ctx.fillText(c.stop ? "stopped" : "flies on " + B.fmtSpeed(c.v), X + 8, Y - 6);
+    }
+    if (s.deep > 0.005 && s.deepAt) depthRuler(ctx, imp, tx, ty, xr);
     // projectile
     if (p.on || p.stopped) drawProjectile(ctx, imp.sc.round, tx(p.x), ty(p.y), Math.atan2(p.dy, p.dx) + p.yaw, p.L / cs * sc, p.d / cs * sc, p.v, xr, s.t, p);
     // flash
@@ -167,9 +188,63 @@ window.BAL = window.BAL || {};
     }
     ctx.restore();
     // scale bar
-    scaleBar(ctx, ox + 14, oy + H * sc - 16, sc / cs, xr ? "#9fe6ff" : "#e8ebf2");
+    scaleBar(ctx, Math.max(ox, 0) + 14, Math.min(oy + H * sc, ch) - 16, sc / cs, xr ? "#9fe6ff" : "#e8ebf2");
     return { sc, ox, oy };
   };
+
+  // The whole structure and the ground around the simulated window, drawn from its geometry
+  function drawOverview(ctx, imp, tx, ty, ox, oy, sc, cw, ch, mode) {
+    const g = imp.geo, pre = imp.layerEnd, lm = imp.lmat, cs = imp.cs;
+    const [dC, lC] = imp.toDL((cw / 2 - ox) / sc, (ch / 2 - oy) / sc);
+    const R = Math.hypot(cw, ch) / sc * cs; // metres from the view centre to beyond the corners
+    const dLo = dC - R, dHi = dC + R, lLo = lC - R, lHi = lC + R;
+    const col = (m) => {
+      if (mode === "xray") { const v = (XG[m] * 0.7) | 0; return `rgb(${v},${v},${v})`; }
+      if (mode === "thermal") { const v = ((MR[m] + MG[m] + MB[m]) / 12) | 0; return `rgb(${v},${v},${v})`; }
+      return `rgb(${(MR[m] * 0.78) | 0},${(MG[m] * 0.78) | 0},${(MB[m] * 0.78) | 0})`;
+    };
+    const P = (d, l) => { const q = imp.toGrid(d, l); return [tx(q[0]), ty(q[1])]; };
+    const box = (m, d0, d1, l0, l1) => {
+      d0 = Math.max(d0, dLo); d1 = Math.min(d1, dHi); l0 = Math.max(l0, lLo); l1 = Math.min(l1, lHi);
+      if (!m || d1 <= d0 || l1 <= l0) return;
+      const a = P(d0, l0), b = P(d1, l0), c = P(d1, l1), e = P(d0, l1);
+      ctx.fillStyle = col(m); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(e[0], e[1]); ctx.closePath(); ctx.fill();
+    };
+    if (g.lg != null) box(g.gmat, dLo, dHi, lLo, g.lg);
+    if (g.clip && g.gs != null) { box(g.gmat, g.gs, dHi, lLo, g.clip[0]); box(g.gmat, g.gs, dHi, g.clip[1], lHi); }
+    const la = g.clip ? g.clip[0] : lLo, lb = g.clip ? g.clip[1] : lHi;
+    for (let k = 0; k < lm.length; k++) box(lm[k], pre[k], Math.min(pre[k + 1], 1e7), la, lb);
+    for (const o of imp.objs) {
+      if (o.s === "r") box(o.m, o.d0, o.d1, o.l0, o.l1);
+      else { const c = P(o.dc, o.lc); ctx.fillStyle = col(o.m); ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(0.5, o.r / cs * sc), 0, 2 * PI); ctx.fill(); }
+    }
+  }
+
+  // Ground surface line
+  function ground(ctx, imp, tx, ty, ox, oy, sc, cw, ch, xr) {
+    const g = imp.geo;
+    if (g.lg == null && g.gs == null) return;
+    const [dC, lC] = imp.toDL((cw / 2 - ox) / sc, (ch / 2 - oy) / sc), R = Math.hypot(cw, ch) / sc * imp.cs;
+    const a = g.lg != null ? imp.toGrid(dC - R, g.lg) : imp.toGrid(g.gs, lC - R), b = g.lg != null ? imp.toGrid(dC + R, g.lg) : imp.toGrid(g.gs, lC + R);
+    ctx.strokeStyle = xr ? "rgba(160,230,255,0.35)" : "rgba(140,200,120,0.45)"; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    ctx.beginPath(); ctx.moveTo(tx(a[0]), ty(a[1])); ctx.lineTo(tx(b[0]), ty(b[1])); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // Ruler from the ground surface down to the deepest point reached
+  function depthRuler(ctx, imp, tx, ty, xr) {
+    const s = imp.s, g = imp.geo, [gx, gy] = s.deepAt, [d, l] = imp.toDL(gx, gy);
+    const foot = g.lg != null ? imp.toGrid(d, g.lg) : imp.toGrid(g.gs, l);
+    const X0 = tx(foot[0]), Y0 = ty(foot[1]), X1 = tx(gx), Y1 = ty(gy), len = Math.hypot(X1 - X0, Y1 - Y0);
+    if (len < 4) return;
+    const ux = (X1 - X0) / len, uy = (Y1 - Y0) / len, off = 14;
+    const ax = X0 - uy * off, ay = Y0 + ux * off, bx = X1 - uy * off, by = Y1 + ux * off;
+    ctx.strokeStyle = xr ? "#9fe6ff" : "#ffd27a"; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+    ctx.moveTo(ax - uy * 5, ay + ux * 5); ctx.lineTo(ax + uy * 5, ay - ux * 5); ctx.moveTo(bx - uy * 5, by + ux * 5); ctx.lineTo(bx + uy * 5, by - ux * 5);
+    ctx.stroke();
+    ctx.font = "12px Consolas, monospace";
+    ctx.fillText(B.fmtLen(s.deep) + " below the surface", (ax + bx) / 2 - uy * 8 + 4, (ay + by) / 2 + ux * 8);
+  }
 
   function drawProjectile(ctx, r, x, y, ang, Lp, dp, v, xr, t, st) {
     const small = Lp < 7;

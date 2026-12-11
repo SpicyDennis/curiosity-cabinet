@@ -72,6 +72,7 @@ window.BAL = window.BAL || {};
     return `rgb(${r},${g},${b})`;
   };
 
+  const GROUND_KEYS = { soil: 1, sand: 1, rock: 1, ice: 1, water: 1, rubble: 1 };
   const PEN_KIND = new Uint8Array(16); PEN_KIND[K.FRAG] = PEN_KIND[K.SPALL] = PEN_KIND[K.JET] = PEN_KIND[K.PELLET] = PEN_KIND[K.ERA] = 1;
 
   class Impact {
@@ -104,7 +105,7 @@ window.BAL = window.BAL || {};
       const r = sc.round, tg = sc.target, s = {};
       this.s = s;
       s.seed = sc.seed || 12345; s.t = 0; s.frame = 0; s.nextId = 1; s.events = []; s.done = false; s.slow = false; s.fireAcc = 0;
-      s.blasts = []; s.crater = null; s.wave = null; s.jet = null; s.fuze = -1; s.cook = {}; s.flash = 0; s.flashX = 0; s.flashY = 0;
+      s.blasts = []; s.crater = null; s.wave = null; s.jet = null; s.fuze = -1; s.cook = {}; s.flash = 0; s.flashX = 0; s.flashY = 0; s.deep = 0; s.cont = null;
       s.box = [W, H, -1, -1];
       // Layers (ERA, thickness scale, plate options)
       let layers = tg.layers.map((l) => [l[0], l[1]]);
@@ -174,6 +175,19 @@ window.BAL = window.BAL || {};
       else { Px = W * 0.5 - (crater ? 0 : dir[0] / Math.max(dir[1], 0.15) * H * 0.12); Py = H * (crater ? 0.32 : 0.34); }
       if (tg.kind === "area" && mode !== "crater") Py = H * 0.36;
       this.P = [Px, Py];
+      // Real extent of the structure and where the ground is
+      const sl0 = (tg.slope || 0) + (sc.opts.slope || 0);
+      const lastL = layers[layers.length - 1], firstGround = GROUND_KEYS[layers[0][0]];
+      const geo = { kind: tg.kind, clip: null, lg: null, gs: null, gmat: 0, h: tg.h || 0, w: tg.w || 0, fin: finiteDepth, lateral: sc.lateral || 0 };
+      if (tg.kind === "side" && !sl0 && tg.h > 0) {
+        geo.clip = [-tg.h / 2, tg.h / 2];
+        if (tg.ground != null) { geo.lg = tg.ground; geo.gmat = MID.soil; }
+      } else if (tg.kind === "top" && tg.w < 1e6) {
+        geo.clip = [-tg.w / 2, tg.w / 2];
+        geo.gs = firstGround ? 0 : this.layerEnd[layers.length - 1];
+        geo.gmat = MID[firstGround ? layers[0][0] : lastL[0]];
+      } else if (tg.kind === "area") geo.gs = 0;
+      this.geo = geo;
       // Rasterise
       this.raster(objects, layers, sc.lateral || 0);
       // Projectile
@@ -258,6 +272,95 @@ window.BAL = window.BAL || {};
       return { depth, rad, T };
     }
 
+    // Material of the layered structure (and the ground around it) at depth d, lateral l (metres)
+    layerMat(d, l) {
+      const g = this.geo, pre = this.layerEnd, lm = this.lmat, nl = lm.length;
+      if (g.clip && (l < g.clip[0] || l > g.clip[1])) {
+        if (g.lg != null) return l < g.lg ? g.gmat : 0;
+        if (g.gs != null) return d >= g.gs ? g.gmat : 0;
+        return 0;
+      }
+      if (d < 0) return g.lg != null && l < g.lg ? g.gmat : 0;
+      let k = 0; while (k < nl - 1 && d >= pre[k + 1]) k++;
+      return d < pre[k + 1] ? lm[k] : g.lg != null && l < g.lg ? g.gmat : 0;
+    }
+    // Full material at (d, l): objects first, then layers
+    matAt(d, l) {
+      for (let k = this.objs.length - 1; k >= 0; k--) {
+        const o = this.objs[k];
+        if (o.s === "r" ? d >= o.d0 && d < o.d1 && l >= o.l0 && l < o.l1 : (d - o.dc) * (d - o.dc) + (l - o.lc) * (l - o.lc) < o.r2) return o.m;
+      }
+      return this.layerMat(d, l);
+    }
+    // Grid cell coordinates <-> structure coordinates
+    toGrid(d, l) { const cs = this.cs, [Px, Py] = this.P, n = this.nrm, lv = this.lv, L = l - this.geo.lateral; return [Px + (d * n[0] + L * lv[0]) / cs, Py + (d * n[1] + L * lv[1]) / cs]; }
+    toDL(gx, gy) { const cs = this.cs, rx = (gx - this.P[0]) * cs, ry = (gy - this.P[1]) * cs, n = this.nrm, lv = this.lv; return [rx * n[0] + ry * n[1], rx * lv[0] + ry * lv[1] + this.geo.lateral]; }
+    // How far below the ground surface a grid point is (null when there is no ground)
+    depthBelow(gx, gy) {
+      const g = this.geo, [d, l] = this.toDL(gx, gy);
+      if (g.lg != null) return g.lg - l;
+      if (g.gs != null && (!g.clip || l < g.clip[0] || l > g.clip[1] || d >= g.gs)) return d - g.gs;
+      return null;
+    }
+    noteDepth(gx, gy) { const z = this.depthBelow(gx, gy); if (z != null && z > this.s.deep) { this.s.deep = z; this.s.deepAt = [gx, gy]; } }
+    // Box (d0, d1, l0, l1) around everything worth seeing
+    extent() {
+      const g = this.geo, s = this.s, deep = Math.max(0, s.deep);
+      let d0, d1, l0, l1;
+      if (g.kind === "side") {
+        d0 = -Math.max(0.3, g.fin * 0.25); d1 = g.fin * 1.15 + 0.2;
+        l0 = g.lg != null ? g.lg - Math.max(0.3, deep * 1.3) : -g.h / 2 - 0.2; l1 = g.h / 2 + 0.3;
+      } else if (g.kind === "top") {
+        const hw = Math.min(g.w / 2, 300); l0 = -hw * 1.15; l1 = hw * 1.15;
+        d0 = -Math.max(1, hw * 0.25); d1 = Math.max(g.fin, (g.gs || 0) + deep) * 1.1 + 1;
+      } else {
+        const c = s.crater, rad = c ? c.rad : 0;
+        let top = -2, side = Math.max(5, rad * 4, deep * 2);
+        for (const o of this.objs) { top = Math.min(top, (o.d0 != null ? o.d0 : o.dc - o.r) - 1); side = Math.max(side, Math.abs(o.l0 || o.lc || 0) + 2, Math.abs(o.l1 || 0) + 2); }
+        side = Math.min(side, 200 + rad * 4);
+        d0 = Math.min(top, -side * 0.2); d1 = Math.max(deep, c ? c.depth : 0) * 1.5 + 2;
+        l0 = -side; l1 = side;
+      }
+      return [d0, d1, l0, l1];
+    }
+
+    // Beyond the simulated window: carry the projectile on through the structure along a straight line
+    continuePath(p) {
+      const s = this.s, cs = this.cs;
+      let [d, l] = this.toDL(p.x, p.y);
+      const n = this.nrm, lv = this.lv;
+      const ud = p.dx * n[0] + p.dy * n[1], ul = p.dx * lv[0] + p.dy * lv[1];
+      const [e0, e1, e2, e3] = this.extent();
+      const span = Math.hypot(e1 - e0, e3 - e2) + 2;
+      const h = Math.max(cs * 0.5, span / 40000);
+      let f = p.f, v = p.v, dist = 0, m = 0, lastM = 0, inside = 0;
+      for (let it = 0; it < 60000; it++) {
+        d += ud * h; l += ul * h; dist += h;
+        m = this.matAt(d, l);
+        if (m) {
+          lastM = m; inside = 1;
+          f -= h * this.teFor(m, p.cls, v) * p.shape * (SOFT[m] ? 1 : p.blunt) / s.P0;
+          v = p.cls === "rod" ? p.v0 * Math.pow(Math.max(f, 0), 0.25) : p.v0 * Math.sqrt(Math.max(f, 0));
+          const [gx, gy] = this.toGrid(d, l); this.noteDepth(gx, gy);
+          if (f <= 0) break;
+        } else if (d < e0 - 1 || d > e1 + 1 || l < e2 - 1 || l > e3 + 1 || dist > span * 3) {
+          // out in the open: if it is heading for the ground, jump to where it lands, else it is gone
+          const g = this.geo;
+          let tg = Infinity;
+          if (g.lg != null && ul < -1e-6 && l > g.lg) tg = (l - g.lg) / -ul;
+          else if (g.gs != null && ud > 1e-6 && d < g.gs) tg = (g.gs - d) / ud;
+          if (!(tg < 2e5) || this.matAt(d + ud * (tg + h), l + ul * (tg + h)) === 0) break;
+          d += ud * tg; l += ul * tg; dist += tg;
+        }
+      }
+      const [gx, gy] = this.toGrid(d, l);
+      const z = this.depthBelow(gx, gy);
+      s.cont = { x0: p.x, y0: p.y, x: gx, y: gy, stop: f <= 0, v: Math.max(v, 0), dist, z: z == null ? null : z };
+      if (f <= 0) this.log(`Beyond the detailed view it goes another ${B.fmtLen(dist)} and stops in ${MAT[lastM].name}${z != null && z > 0 ? `, ${B.fmtLen(z)} below the surface` : ""}`);
+      else if (inside) this.log(`Beyond the detailed view it goes through ${B.fmtLen(dist)} more and flies clear at ${B.fmtSpeed(v)}`);
+      else this.log(`It flies on at ${B.fmtSpeed(v)} without hitting anything else`);
+    }
+
     raster(objects, layers, lateral) {
       const cs = this.cs, [Px, Py] = this.P, n = this.nrm, lv = this.lv;
       const pre = this.layerEnd, nl = layers.length;
@@ -271,14 +374,12 @@ window.BAL = window.BAL || {};
       this.hasAmmo = tagNames.some((t) => t.ammoW > 0);
       const { mat, orig, hp, tag, heat, flag } = this;
       hp.fill(255); heat.fill(0); flag.fill(0); tag.fill(0);
+      this.lmat = lmat; this.objs = obs;
       for (let gy = 0; gy < H; gy++) {
         const ry = (gy + 0.5 - Py) * cs;
         for (let gx = 0; gx < W; gx++) {
           const rx = (gx + 0.5 - Px) * cs;
-          const d = rx * n[0] + ry * n[1];
-          let m = 0;
-          if (d >= 0) { let k = 0; while (k < nl - 1 && d >= pre[k + 1]) k++; if (d < pre[k + 1]) m = lmat[k]; }
-          mat[gy * W + gx] = m;
+          mat[gy * W + gx] = this.layerMat(rx * n[0] + ry * n[1], rx * lv[0] + ry * lv[1] + lateral);
         }
       }
       // grid position of a (depth, lateral) point
@@ -393,7 +494,9 @@ window.BAL = window.BAL || {};
       if (p.trail.length === 0 || Math.abs(p.trail[p.trail.length - 2] - p.x) + Math.abs(p.trail[p.trail.length - 1] - p.y) > 2) p.trail.push(p.x, p.y);
       if (p.x < -60 || p.y < -60 || p.x > W + 60 || p.y > H + 60) {
         if (p.contact) { p.exitV = p.v; this.log(`Projectile left the frame at ${B.fmtSpeed(p.v)} (${Math.round(p.f * 100)}% of its punch left)`); }
-        p.on = 0; return;
+        p.on = 0;
+        if (p.f > 0 && !p.det) this.continuePath(p);
+        return;
       }
       const gx = p.x | 0, gy = p.y | 0;
       if (gx < 0 || gy < 0 || gx >= W || gy >= H) return;
@@ -409,6 +512,7 @@ window.BAL = window.BAL || {};
           if (r.inc && !p.incDone) { p.incDone = 1; this.incendiary(p.x, p.y, 1); }
         }
         p.lastMat = m;
+        this.noteDepth(p.x, p.y);
         if (ERA[live]) { this.eraBlast(gx, gy, p); }
         const te = this.teFor(m, p.cls, p.v);
         const hpk = live ? this.hp[i] / 255 : 1;
@@ -943,6 +1047,7 @@ window.BAL = window.BAL || {};
     startCrater(p) {
       const s = this.s, c = this.crater0, cs = this.cs;
       s.crater = { cx: p.x, cy: p.y, depth: c.depth, rad: c.rad, T: c.T, t: 0, done: 0, last: 0 };
+      this.noteDepth(p.x + this.nrm[0] * c.depth / cs, p.y + this.nrm[1] * c.depth / cs);
       p.on = 0;
       for (let k = 0; k < 120; k++) { const a = Math.atan2(-this.dir[1], -this.dir[0]) + this.gauss() * 1.2, sp = Math.min(this.sc.v, 3e4) * (0.05 + this.rnd() * 0.2); this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, c.T * (0.3 + this.rnd()), K.PLASMA, 0, 0); }
       // Shock heating: about a quarter of the impact energy ends up as heat in the projectile

@@ -160,7 +160,7 @@
 
   // Display
   const sd = section("View", false);
-  const zoomS = slider(sd, "Impact view zoom", { ...logU(0.1, 10), fmt: (v) => v < 1 ? "×" + B.sig(1 / v, 2) + " closer" : v > 1 ? "×" + B.sig(v, 2) + " wider" : "auto", round: (v) => Math.abs(Math.log(v)) < 0.08 ? 1 : Math.round(v * 100) / 100 }, () => S.zoom, (v) => { S.zoom = v; changed(); });
+  const zoomS = slider(sd, "Detailed simulation area", { ...logU(0.1, 10), fmt: (v) => v < 1 ? "×" + B.sig(1 / v, 2) + " closer" : v > 1 ? "×" + B.sig(v, 2) + " wider" : "auto", round: (v) => Math.abs(Math.log(v)) < 0.08 ? 1 : Math.round(v * 100) / 100 }, () => S.zoom, (v) => { S.zoom = v; changed(); });
   const followT = toggle(sd, "Follow the shot: flight → impact → aftermath", () => S.follow, (v) => { S.follow = v; writeHash(); });
   const camT = toggle(sd, "Bullet cam", () => S.cam, (v) => { S.cam = v; writeHash(); layout(); });
   const chartT = toggle(sd, "Speed and height chart", () => S.chart, (v) => { S.chart = v; writeHash(); layout(); });
@@ -258,7 +258,9 @@
     logBox.style.display = tab === "impact" && logBox.innerHTML ? "" : "none";
     hud.style.display = hudOn ? "" : "none";
     $("bx-hudbtn").classList.toggle("on", hudOn);
-    $("bx-fit").style.display = $("bx-followbtn").style.display = tab === "flight" ? "" : "none";
+    $("bx-followbtn").style.display = tab === "flight" ? "" : "none";
+    $("bx-fit").style.display = tab === "aftermath" ? "none" : "";
+    $("bx-whole").style.display = tab === "impact" ? "" : "none";
     const r = stage.getBoundingClientRect();
     CW = Math.max(200, r.width); CH = Math.max(200, r.height);
     const k = dpr();
@@ -344,6 +346,7 @@
       if (h.type === "air") scen.v = 1;
       const t1 = performance.now();
       imp.setup(scen);
+      view.cam = null;
       impReady = true;
       msg = msg || "";
       perf.impactSetup = performance.now() - t1;
@@ -416,6 +419,8 @@
       s.mode === "pen" ? ["Can defeat", r.jet ? `${r.jet} mm RHA (jet)` : B.sig(s.P0 * 1000, 3) + " mm RHA"] : null,
       s.p && s.p.on ? ["Remaining", Math.round(Math.max(0, s.p.f) * 100) + "% · " + B.fmtSpeed(s.p.v)] : null,
       s.jet && s.jet.on ? ["Jet", Math.round(s.jet.f * 100) + "% left"] : null,
+      s.deep > 0.005 ? ["Below the surface", B.fmtLen(s.deep) + " at the deepest point"] : null,
+      s.cont ? ["Beyond the view", s.cont.stop ? "stops after another " + B.fmtLen(s.cont.dist) : "flies on at " + B.fmtSpeed(s.cont.v)] : null,
       ["Cell size", B.fmtLen(imp.cs)],
     ];
     const sm = imp.summary();
@@ -475,7 +480,31 @@
 
   // ------------------------------------------------------------------ interaction on the stage
   let drag = null;
+  // Impact view camera: zoom about the cursor, drag to pan
+  function impCam() { if (!view.cam) view.cam = { x: imp.W / 2, y: imp.H / 2, z: 1 }; return view.cam; }
+  function wholeStructure() {
+    if (!impReady) return;
+    const [d0, d1, l0, l1] = imp.extent();
+    const pts = [imp.toGrid(d0, l0), imp.toGrid(d1, l0), imp.toGrid(d0, l1), imp.toGrid(d1, l1), [0, 0], [imp.W, imp.H]];
+    if (imp.s.cont) pts.push([imp.s.cont.x, imp.s.cont.y]);
+    let x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const sc0 = Math.min(CW / imp.W, CH / imp.H);
+    view.cam = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: Math.min(4, 0.9 * Math.min(CW / ((x1 - x0) * sc0), CH / ((y1 - y0) * sc0))) };
+    dirty = true;
+  }
+  $("bx-whole").addEventListener("click", wholeStructure);
+  cv.addEventListener("dblclick", () => { if (tab === "impact") { view.cam = null; dirty = true; } });
   cv.addEventListener("wheel", (e) => {
+    if (tab === "impact" && impReady && lastGeo) {
+      e.preventDefault();
+      const c = impCam(), r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const gx = (mx - lastGeo.ox) / lastGeo.sc, gy = (my - lastGeo.oy) / lastGeo.sc;
+      c.z = Math.max(1e-4, Math.min(400, c.z * Math.exp(-e.deltaY * 0.0015)));
+      const sc = Math.min(CW / imp.W, CH / imp.H) * c.z;
+      c.x = gx - (mx - CW / 2) / sc; c.y = gy - (my - CH / 2) / sc; dirty = true;
+      return;
+    }
     if (tab !== "flight" || !camF) return;
     e.preventDefault();
     const f = Math.exp(-e.deltaY * 0.0015), r = cv.getBoundingClientRect();
@@ -483,8 +512,12 @@
     const wx = camF.x + mx / camF.k, wy = camF.y - my / camF.k;
     camF.k *= f; camF.x = wx - mx / camF.k; camF.y = wy + my / camF.k; camUser = true; dirty = true;
   }, { passive: false });
-  cv.addEventListener("pointerdown", (e) => { if (tab === "flight" && camF) { drag = { x: e.clientX, y: e.clientY, cx: camF.x, cy: camF.y }; cv.setPointerCapture(e.pointerId); } });
+  cv.addEventListener("pointerdown", (e) => {
+    if (tab === "flight" && camF) { drag = { x: e.clientX, y: e.clientY, cx: camF.x, cy: camF.y }; cv.setPointerCapture(e.pointerId); }
+    else if (tab === "impact" && impReady && lastGeo) { const c = impCam(); drag = { imp: 1, x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, sc: lastGeo.sc }; cv.setPointerCapture(e.pointerId); }
+  });
   cv.addEventListener("pointermove", (e) => {
+    if (drag && drag.imp) { view.cam.x = drag.cx - (e.clientX - drag.x) / drag.sc; view.cam.y = drag.cy - (e.clientY - drag.y) / drag.sc; tip.style.display = "none"; dirty = true; return; }
     if (drag) { camF.x = drag.cx - (e.clientX - drag.x) / camF.k; camF.y = drag.cy + (e.clientY - drag.y) / camF.k; camUser = true; dirty = true; return; }
     if (tab === "impact" && impReady && lastGeo) {
       const r = cv.getBoundingClientRect();
@@ -503,7 +536,7 @@
   });
   cv.addEventListener("pointerup", () => (drag = null));
   cv.addEventListener("pointerleave", () => { tip.style.display = "none"; });
-  $("bx-fit").addEventListener("click", () => { if (fl) { camF = B.fitCamera(fl, CW, CH, flOpts()); camUser = false; followShot = false; $("bx-followbtn").classList.remove("on"); dirty = true; } });
+  $("bx-fit").addEventListener("click", () => { if (tab === "impact") { view.cam = null; dirty = true; return; } if (fl) { camF = B.fitCamera(fl, CW, CH, flOpts()); camUser = false; followShot = false; $("bx-followbtn").classList.remove("on"); dirty = true; } });
   let followShot = false;
   $("bx-followbtn").addEventListener("click", () => { followShot = !followShot; $("bx-followbtn").classList.toggle("on", followShot); if (followShot && camF) camF.k = Math.max(camF.k, CW / 300); dirty = true; });
 
@@ -511,7 +544,7 @@
   replayBtn.addEventListener("click", () => { if (!fl) return fire(); fT = 0; if (impReady) imp.seek(0, speed); followedImpact = followedAfter = false; setPlaying(true); setTab("flight"); });
   linkBtn.addEventListener("click", () => { writeHash(); navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => { linkBtn.textContent = "Copied"; setTimeout(() => (linkBtn.textContent = "Copy link"), 1200); }); });
   document.addEventListener("keydown", (e) => {
-    if (e.target.closest("input, select, textarea")) return;
+    if (e.target.closest && e.target.closest("input, select, textarea")) return;
     const k = e.key.toLowerCase();
     if (k === " ") { e.preventDefault(); setPlaying(!playing); }
     else if (k === "f") fire();
@@ -522,6 +555,7 @@
     else if (k === "1") setTab("flight"); else if (k === "2") setTab("impact"); else if (k === "3") setTab("aftermath");
     else if (k === "r") replayBtn.click();
     else if (k === "h") { hudOn = !hudOn; layout(); }
+    else if (k === "w" && tab === "impact") { if (view.cam) { view.cam = null; dirty = true; } else wholeStructure(); }
   });
 
   function writeHash() {
