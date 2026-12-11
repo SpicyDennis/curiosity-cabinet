@@ -332,4 +332,13 @@ window.PAGES = [
     added: "2026-12-10",
     accent: "#ff6b9d",
   },
+  {
+    slug: "reactor",
+    wing: "lab",
+    title: "Gigawatt",
+    blurb: "A 3,415 MW passive-safety reactor in 3D. Run it, break it, try to save it.",
+    tags: ["physics", "interactive", "crazy"],
+    added: "2026-12-10",
+    accent: "#4fd1ff",
+  },
 ];

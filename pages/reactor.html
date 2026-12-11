@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gigawatt · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <script src="reactor/sim.js"></script>
+  <script src="reactor/scene.js"></script>
+  <style>
+    body { --accent: #4fd1ff; background: #05070b; overflow: hidden; }
+    #app { position: relative; height: calc(100vh - 49px); min-height: 560px; display: flex; }
+    #stage { position: relative; flex: 1; overflow: hidden; }
+    #view { position: absolute; inset: 0; }
+    #view canvas { display: block; }
+    .glass { background: rgba(12, 15, 22, .78); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 12px; }
+    .mono { font-family: var(--mono); }
+    button.b { background: rgba(27, 32, 48, .9); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    button.b:hover { border-color: var(--muted); }
+    button.b.on { border-color: var(--accent); color: var(--accent); background: rgba(79, 209, 255, .08); }
+    button.b.warn { border-color: #ffb02e; color: #ffcf7a; }
+    button.b.bad { border-color: #ff4d4d; color: #ff8c8c; }
+    button.b:disabled { opacity: .4; cursor: default; }
+
+    /* HUD */
+    #hud { position: absolute; left: 14px; top: 12px; padding: 12px 14px; width: 330px; z-index: 5; }
+    #hud h1 { margin: 0; font-size: 20px; letter-spacing: .01em; display: flex; align-items: baseline; gap: 10px; }
+    #hud h1 small { font-size: 11px; color: var(--muted); font-weight: 400; }
+    #outcome { margin-top: 6px; font-size: 13px; font-weight: 600; padding: 4px 9px; border-radius: 7px; display: inline-block; background: rgba(107, 227, 165, .12); color: #6be3a5; }
+    #outcome.warn { background: rgba(255, 176, 46, .14); color: #ffcf7a; }
+    #outcome.bad { background: rgba(255, 77, 77, .16); color: #ff8c8c; animation: pulse 1s infinite; }
+    @keyframes pulse { 50% { opacity: .6; } }
+    .big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+    .big div { background: rgba(255, 255, 255, .03); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+    .big b { display: block; font-family: var(--mono); font-size: 18px; font-weight: 600; }
+    .big span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+    .seg { display: inline-flex; }
+    .seg button { border-radius: 0; margin-left: -1px; }
+    .seg button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+    .seg button:last-child { border-radius: 0 8px 8px 0; }
+    #clock { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-left: auto; }
+    #lag { color: #ffb02e; font-size: 11px; }
+    #scram { width: 100%; margin-top: 10px; padding: 9px; font-size: 14px; font-weight: 700; letter-spacing: .14em; border-radius: 10px; cursor: pointer;
+      background: radial-gradient(circle at 50% 30%, #ff5252, #a30f0f); border: 1px solid #ff8080; color: #fff; box-shadow: 0 0 20px rgba(255, 60, 60, .35); }
+    #scram:hover { filter: brightness(1.15); }
+    #scram.done { background: #3a1616; box-shadow: none; color: #ff9a9a; }
+    select.sel { background: rgba(27, 32, 48, .9); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font: inherit; font-size: 12px; }
+
+    /* annunciators */
+    #ann { position: absolute; left: 358px; top: 12px; right: 12px; padding: 8px; z-index: 4; max-width: 760px; }
+    #annGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 3px; }
+    .tile { font-family: var(--mono); font-size: 9.5px; line-height: 1.15; text-align: center; padding: 4px 2px; border-radius: 4px; background: #11151d; color: #3b4352; border: 1px solid #1b212c; user-select: none; }
+    .tile.on { background: #4a3a0c; color: #ffd36b; border-color: #8a6a18; }
+    .tile.on.red { background: #4d1212; color: #ffb0b0; border-color: #a33; }
+    .tile.flash { animation: blink .5s steps(1) infinite; }
+    @keyframes blink { 50% { filter: brightness(1.9); } }
+    #annBar { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; font-size: 11px; color: var(--muted); }
+    #annBar .sp { flex: 1; }
+    #ann.min #annGrid { display: none; }
+
+    /* views */
+    #views { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 6px; display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; z-index: 5; max-width: calc(100% - 380px); }
+    /* log */
+    #log { position: absolute; left: 14px; bottom: 12px; width: 330px; max-height: 30%; overflow-y: auto; padding: 8px 10px; font-size: 11.5px; z-index: 5; }
+    #log div { padding: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
+    #log .t { font-family: var(--mono); color: var(--muted); margin-right: 6px; font-size: 10.5px; }
+    #log .warn { color: #ffcf7a; } #log .bad { color: #ff9a9a; }
+
+    /* side panel */
+    #panel { width: 380px; flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #0b0e14; z-index: 6; }
+    #tabs { display: flex; border-bottom: 1px solid var(--line); }
+    #tabs button { flex: 1; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); padding: 10px 4px; font: inherit; font-size: 13px; cursor: pointer; }
+    #tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+    #pbody { flex: 1; overflow-y: auto; padding: 4px 14px 30px; }
+    .sec { margin-top: 14px; }
+    .sec h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .sec h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    .ctl { display: grid; grid-template-columns: 112px 1fr; gap: 6px 10px; align-items: center; font-size: 12.5px; margin-bottom: 7px; }
+    .ctl > label { color: var(--muted); }
+    .ctl input[type=range] { width: 100%; accent-color: var(--accent); }
+    .ctl .val { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+    .wrap { display: flex; flex-wrap: wrap; gap: 5px; }
+    .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }
+    .bars { display: grid; grid-template-columns: 70px 1fr 44px; gap: 4px 8px; align-items: center; font-size: 11.5px; }
+    .bars .bar { height: 8px; background: #161b26; border-radius: 4px; overflow: hidden; }
+    .bars .bar i { display: block; height: 100%; background: var(--accent); }
+    table.read { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.read td { padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, .04); }
+    table.read td:last-child { text-align: right; font-family: var(--mono); }
+    td.dev { color: #ffb02e; }
+    #trend canvas { width: 100%; height: 150px; display: block; background: #0d1119; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+
+    /* info card */
+    #info { position: absolute; right: 12px; top: 12px; width: 300px; padding: 12px 14px; z-index: 7; display: none; }
+    #info h4 { margin: 0 0 4px; font-size: 15px; }
+    #info p { margin: 0 0 8px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    #info .x { position: absolute; right: 8px; top: 6px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 18px; }
+    #ann.withinfo { right: 324px; }
+
+    /* labels from scene.js */
+    .r-labels { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+    .r-label { position: absolute; left: 0; top: 0; pointer-events: auto; background: rgba(10, 13, 20, .7); color: #d9e6f5; border: 1px solid rgba(120, 160, 200, .35); border-radius: 6px; font: 11px var(--font); padding: 2px 7px; cursor: pointer; white-space: nowrap; }
+    .r-label:hover { border-color: var(--accent); color: #fff; }
+
+    #banner { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 9; padding: 22px 30px; text-align: center; display: none; max-width: 520px; border-color: #a33; }
+    #banner h2 { margin: 0 0 6px; font-size: 26px; color: #ff8c8c; letter-spacing: .02em; }
+    #banner p { margin: 0 0 12px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+    #help { position: absolute; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, .55); }
+    #help .glass { max-width: 640px; padding: 22px 26px; max-height: 86%; overflow-y: auto; }
+    #help h2 { margin: 0 0 8px; }
+    #help p, #help li { color: #c5cede; font-size: 14px; line-height: 1.55; }
+    #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; z-index: 2; }
+    @media (max-width: 1100px) {
+      #panel { width: 330px; } #ann { display: none; }
+      #views { left: 356px; right: 12px; transform: none; max-width: none; }
+      #info { top: auto; bottom: 70px; }
+    }
+    @media (max-width: 760px) {
+      #app { flex-direction: column; height: auto; }
+      #stage { height: 78vh; flex: none; }
+      #panel { width: auto; height: 70vh; border-left: none; border-top: 1px solid var(--line); }
+      #hud { width: auto; right: 12px; padding: 10px; }
+      #hud h1 small, #log { display: none; }
+      #views { left: 12px; }
+      #info { width: auto; left: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="stage">
+      <div id="view"></div>
+      <div id="loading">Building the plant…</div>
+      <div id="hud" class="glass">
+        <h1>Gigawatt <small>Gen III+ passive PWR · 3,415 MWt</small></h1>
+        <div id="outcome">Normal operation</div>
+        <div class="big">
+          <div><b id="bPow">100%</b><span>Reactor power</span></div>
+          <div><b id="bMwe">1117</b><span>MW electric</span></div>
+          <div><b id="bP">15.5</b><span>RCS MPa</span></div>
+          <div><b id="bTavg">301</b><span>Tavg °C</span></div>
+          <div><b id="bPct">350</b><span>Hottest clad °C</span></div>
+          <div><b id="bInes">0</b><span>INES level</span></div>
+        </div>
+        <div class="row">
+          <span class="seg" id="speed"></span>
+          <span id="clock">00:00:00</span>
+        </div>
+        <div class="row">
+          <select class="sel" id="scen">
+            <option value="full|boc">Full power, fresh fuel</option>
+            <option value="full|eoc">Full power, end of cycle</option>
+            <option value="hzp|boc">Hot standby: start it up</option>
+            <option value="xenon|boc">Restart into a xenon peak</option>
+          </select>
+          <button class="b" id="restart">Restart</button>
+          <button class="b" id="mute" title="Alarm sounds">🔊</button>
+          <button class="b" id="helpBtn">?</button>
+          <span id="lag"></span>
+        </div>
+        <button id="scram" title="Manual reactor trip (S)">REACTOR TRIP</button>
+      </div>
+      <div id="ann" class="glass"><div id="annBar"><b style="color:var(--text)">Annunciators</b><span class="sp"></span><button class="b" id="ack">Acknowledge</button><button class="b" id="annMin">–</button></div><div id="annGrid"></div></div>
+      <div id="info" class="glass"><button class="x" id="infoX">×</button><h4 id="infoT"></h4><p id="infoD"></p><table class="read" id="infoR"></table><div class="wrap" id="infoB" style="margin-top:8px"></div></div>
+      <div id="log" class="glass"></div>
+      <div id="views" class="glass"></div>
+      <div id="banner" class="glass"><h2 id="banT"></h2><p id="banD"></p><button class="b" id="banOK">Keep watching</button> <button class="b" id="banRe">Restart</button></div>
+      <div id="help"><div class="glass">
+        <h2>Gigawatt</h2>
+        <p>A two-loop, 3,415 MW pressurized water reactor with passive safety systems, modelled on the Westinghouse AP1000, the newest large reactor running in the US. Everything here is simulated from physics: neutron kinetics with delayed neutrons, xenon, decay heat, boiling, steam tables, critical heat flux, zirconium burning in steam, hydrogen, containment pressure. Nothing is scripted: if something breaks, it's because something caused it.</p>
+        <p><b>Look around:</b> drag to orbit, right-drag to pan, wheel to zoom. Click any component (or its label) for live readings and switches. X-ray shows coolant flow and water levels.</p>
+        <p><b>Things to try</b></p>
+        <ul>
+          <li>Pull the control rods out by hand (Control → Manual, Withdraw) and watch power climb until a trip.</li>
+          <li>Start from <i>Hot standby</i> and take it critical yourself: shutdown banks out first, then the control bank. Watch the startup rate.</li>
+          <li>Faults → Large LOCA, and watch the passive systems fight back: core makeup tanks, accumulators, ADS, IRWST.</li>
+          <li>Turn off the protection (Safety tab), lose feedwater, and see what an ATWS does.</li>
+          <li>Station blackout, then let 72 hours pass at 600×. Or block the safety systems first.</li>
+          <li>Set faults to <i>Chaos</i> and try to keep it on the grid.</li>
+        </ul>
+        <p style="font-size:12px;color:var(--muted)">Keys: Space pause, 1–6 speed, S trip, X x-ray, L labels. This is a teaching toy, not a licensed simulator: numbers are realistic in size and behaviour but simplified.</p>
+        <button class="b on" id="helpOK">Start</button>
+      </div></div>
+    </div>
+    <div id="panel">
+      <div id="tabs"></div>
+      <div id="pbody"></div>
+    </div>
+  </div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const fmt = (v, d = 1) => (v == null || !isFinite(v) ? "–" : v.toFixed(d));
+const fmtT = (t) => { const s = Math.floor(t); const d = Math.floor(s / 86400); const hh = String(Math.floor((s % 86400) / 3600)).padStart(2, "0"); const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0"); const ss = String(s % 60).padStart(2, "0"); return (d ? d + "d " : "") + `${hh}:${mm}:${ss}`; };
+
+let R = null;
+let showTrue = false;
+function start(scen) {
+  const [sc, cy] = (scen || $("scen").value).split("|");
+  const speed = R ? R.s.speed : 1, mode = R ? R.s.ctl.faultMode : "realistic";
+  R = ReactorSim.create(sc, cy);
+  R.s.speed = speed; R.s.ctl.faultMode = mode;
+  lastLogSeq = -1; logEl.innerHTML = ""; acked = {}; bannerShown = {};
+  $("banner").style.display = "none";
+  buildPanel();
+}
+
+// ---------- scene ----------
+const S = window.ReactorScene(THREE, { OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, RoomEnvironment }, $("view"), () => R);
+$("loading").remove();
+
+// ---------- HUD ----------
+const SPEEDS = [[0, "❚❚"], [1, "1×"], [5, "5×"], [20, "20×"], [100, "100×"], [600, "600×"]];
+const speedBtns = SPEEDS.map(([v, l], i) => { const b = h("button", "b", l); b.title = v ? `${v}× real time (${i})` : "Pause (Space)"; b.onclick = () => setSpeed(v); $("speed").appendChild(b); return [v, b]; });
+function setSpeed(v) { if (!v) R.s.paused = !R.s.paused; else { R.s.paused = false; R.s.speed = v; } }
+$("restart").onclick = () => start();
+$("scen").onchange = () => start();
+$("scram").onclick = () => { R.trip("Manual trip"); sound.klaxon(); };
+$("helpBtn").onclick = () => ($("help").style.display = "flex");
+$("helpOK").onclick = () => { $("help").style.display = "none"; sound.init(); };
+$("banOK").onclick = () => ($("banner").style.display = "none");
+$("banRe").onclick = () => start();
+const VIEWS = [["site", "Site"], ["containment", "Containment"], ["core", "Core"], ["loops", "Loops"], ["pzr", "Pressurizer"], ["dome", "Dome"], ["turbine", "Turbine hall"], ["towers", "Cooling towers"]];
+for (const [k, l] of VIEWS) { const b = h("button", "b", l); b.onclick = () => S.view(k); $("views").appendChild(b); }
+$("views").appendChild(h("span", null, "&nbsp;"));
+const viewToggles = [["xray", "X-ray"], ["cutaway", "Cutaway"], ["thermal", "Heat colours"], ["labels", "Labels"]];
+const vtb = {};
+for (const [k, l] of viewToggles) { const b = h("button", "b", l); b.onclick = () => { S.set(k, !S.opt[k]); }; $("views").appendChild(b); vtb[k] = b; }
+const qb = h("button", "b", "Low GPU"); qb.onclick = () => S.set("quality", S.opt.quality === "low" ? "high" : "low"); $("views").appendChild(qb);
+
+// ---------- annunciators ----------
+const RED = new Set(["RX TRIP", "ATWS", "PZR SOLID", "DNB", "CORE EXIT T", "CORE UNCOV", "FUEL DMG", "CORE MELT", "VESSEL FAIL", "CTMT FAIL", "RELEASE", "NO AC", "TURB DMG", "N-16 RAD", "PSV OPEN", "CTMT H2"]);
+const tiles = {};
+let acked = {};
+function annTiles() {
+  const g = $("annGrid");
+  for (const k in R.s.alarms) if (!tiles[k]) { const t = h("div", "tile", k); g.appendChild(t); tiles[k] = t; }
+}
+$("ack").onclick = () => { for (const k in R.s.alarms) if (R.s.alarms[k]) acked[k] = true; };
+$("annMin").onclick = () => $("ann").classList.toggle("min");
+
+// ---------- log ----------
+const logEl = $("log");
+let lastLogSeq = -1;
+function updLog() {
+  const s = R.s;
+  if (s.logSeq === lastLogSeq) return;
+  lastLogSeq = s.logSeq;
+  logEl.innerHTML = s.log.slice(-60).map((l) => `<div class="${l.lvl}"><span class="t">${fmtT(l.t)}</span>${l.msg}</div>`).join("");
+  logEl.scrollTop = logEl.scrollHeight;
+  const last = s.log[s.log.length - 1];
+  if (last && last.lvl === "bad" && last.t > 0.5) sound.beep(220, 0.25);
+}
+
+// ---------- sound ----------
+const sound = (() => {
+  let ac = null, muted = false;
+  const init = () => { if (!ac) try { ac = new AudioContext(); } catch (e) {} if (ac && ac.state === "suspended") ac.resume(); };
+  function tone(f, d, type = "square", vol = 0.05) {
+    if (!ac || muted) return;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; g.gain.value = vol;
+    g.gain.setTargetAtTime(0, ac.currentTime + d * 0.7, d * 0.2);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d);
+  }
+  return {
+    init, beep: (f = 880, d = 0.12) => tone(f, d),
+    klaxon() { if (!ac || muted) return; for (let i = 0; i < 3; i++) setTimeout(() => { tone(520, 0.35, "sawtooth", 0.06); setTimeout(() => tone(390, 0.35, "sawtooth", 0.06), 350); }, i * 700); },
+    toggle() { muted = !muted; $("mute").textContent = muted ? "🔈" : "🔊"; },
+  };
+})();
+$("mute").onclick = () => { sound.init(); sound.toggle(); };
+document.addEventListener("pointerdown", () => sound.init(), { once: true });
+
+// ---------- side panel ----------
+const TABS = [["control", "Control"], ["safety", "Safety"], ["faults", "Faults"], ["plant", "Readings"], ["trends", "Trends"]];
+let tab = "control";
+for (const [k, l] of TABS) { const b = h("button", null, l); b.onclick = () => { tab = k; buildPanel(); }; b.dataset.k = k; $("tabs").appendChild(b); }
+let live = []; // functions refreshed every frame
+function sec(title) { const d = h("div", "sec"); d.appendChild(h("h3", null, title)); $("pbody").appendChild(d); return d; }
+function ctl(parent, label, el) { const r = h("div", "ctl"); r.appendChild(h("label", null, label)); r.appendChild(el); parent.appendChild(r); return r; }
+function seg(opts, get, setv) {
+  const w = h("span", "seg");
+  const bs = opts.map(([v, l]) => { const b = h("button", "b", l); b.onclick = () => { setv(v); }; w.appendChild(b); return [v, b]; });
+  live.push(() => { const cur = get(); for (const [v, b] of bs) b.classList.toggle("on", v === cur); });
+  return w;
+}
+function btn(label, fn, cls = "") { const b = h("button", "b " + cls, label); b.onclick = fn; return b; }
+function toggle(label, get, setv, cls = "") { const b = h("button", "b " + cls, label); b.onclick = () => setv(!get()); live.push(() => b.classList.toggle("on", !!get())); return b; }
+function slider(min, max, step, get, setv, f = (v) => v) {
+  const w = h("div"); w.style.display = "grid"; w.style.gridTemplateColumns = "1fr 62px"; w.style.gap = "8px"; w.style.alignItems = "center";
+  const i = h("input"); Object.assign(i, { type: "range", min, max, step }); const o = h("span", "val");
+  i.oninput = () => setv(+i.value);
+  live.push(() => { if (document.activeElement !== i) i.value = get(); o.textContent = f(get()); });
+  w.append(i, o); return w;
+}
+function text(fn) { const s = h("span", "val"); live.push(() => (s.innerHTML = fn())); return s; }
+function wrap(...els) { const w = h("div", "wrap"); w.append(...els); return w; }
+function hold(label, onDown, onUp) {
+  const b = h("button", "b", label);
+  const up = () => { onUp(); b.classList.remove("on"); };
+  b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); onDown(); b.classList.add("on"); };
+  b.onpointerup = up; b.onpointercancel = up; b.onlostpointercapture = up;
+  return b;
+}
+
+function buildPanel() {
+  live = [];
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.k === tab);
+  const pb = $("pbody"); pb.innerHTML = "";
+  const s = R.s, c = s.ctl, C = R.consts;
+  if (tab === "control") {
+    let d = sec("Reactor");
+    ctl(d, "Rod control", seg([["auto", "Auto (Tavg)"], ["manual", "Manual"]], () => c.rodMode, (v) => (c.rodMode = v)));
+    ctl(d, "Bank", seg([["sd", "Shutdown"], ["ctrl", "Control"], ["ao", "Axial (AO)"]], () => c.rodBank, (v) => (c.rodBank = v)));
+    ctl(d, "Drive rods", wrap(hold("▼ Insert", () => { c.rodMode = "manual"; c.rodCmd = -1; }, () => (c.rodCmd = 0)), hold("▲ Withdraw", () => { c.rodMode = "manual"; c.rodCmd = 1; }, () => (c.rodCmd = 0)), btn("Reset trip", () => R.resetTrip())));
+    const bars = h("div", "bars");
+    for (const [k, l] of [["sd", "Shutdown"], ["ctrl", "Control"], ["ao", "Axial"]]) {
+      bars.append(h("span", null, l)); const bar = h("div", "bar"); const i = h("i"); bar.appendChild(i); bars.append(bar); const v = h("span", "val"); bars.append(v);
+      live.push(() => { i.style.width = (100 * s.rods[k]) / C.STEPS + "%"; v.textContent = Math.round(s.rods[k]); i.style.background = k === c.rodBank ? "var(--accent)" : "#5b6477"; });
+    }
+    d.appendChild(bars);
+    d.appendChild(h("p", "note", "Steps withdrawn (230 = all the way out). Auto moves the control bank to keep Tavg on program."));
+    ctl(d, "Boron (CVS)", seg([["off", "Hold"], ["dilute", "Dilute"], ["borate", "Borate"]], () => c.boronMode, (v) => (c.boronMode = v)));
+    ctl(d, "Makeup rate", slider(0, 12, 0.5, () => c.boronRate, (v) => (c.boronRate = v), (v) => v.toFixed(1) + " kg/s"));
+    ctl(d, "Reactivity", text(() => `${fmt(s.rho * 1e5, 0)} pcm · ${fmt(s.boron, 0)} ppm · SUR ${fmt(s.sur, 2)} dpm`));
+    d = sec("Turbine & grid");
+    ctl(d, "Load setpoint", slider(0, 1150, 5, () => c.loadSet, (v) => (c.loadSet = v), (v) => v.toFixed(0) + " MW"));
+    ctl(d, "Ramp rate", slider(5, 300, 5, () => c.ramp, (v) => (c.ramp = v), (v) => v + " MW/min"));
+    ctl(d, "Turbine", wrap(btn("Latch / roll", () => R.latchTurbine()), btn("Trip turbine", () => R.tripTurbine(), "warn"), btn("Open breaker", () => R.openBreaker(), "warn")));
+    ctl(d, "Status", text(() => `${s.turb.destroyed ? "<b style='color:#ff8c8c'>destroyed</b>" : s.turb.latched ? "latched" : "tripped"} · ${fmt(s.turb.speed * 1800, 0)} rpm · ${s.turb.breaker ? "on grid" : "off grid"}`));
+    ctl(d, "Steam dumps", seg([["auto", "Auto"], ["off", "Off"], ["manual", "Manual"]], () => c.dumpMode, (v) => (c.dumpMode = v)));
+    ctl(d, "Dump demand", slider(0, 100, 1, () => (c.dumpMode === "manual" ? c.dumpMan : s.dumpPos * 100), (v) => { c.dumpMode = "manual"; c.dumpMan = v; }, (v) => v.toFixed(0) + "%"));
+    d = sec("Reactor coolant system");
+    ctl(d, "Coolant pumps", wrap(...s.pumps.map((p, i) => { const b = btn("RCP " + p.id, () => R.pump(i, !p.on)); live.push(() => { b.classList.toggle("on", p.on && p.w > 0.5); b.classList.toggle("bad", p.locked || p.failed); }); return b; })));
+    ctl(d, "Heaters", seg([["auto", "Auto"], ["on", "On"], ["off", "Off"]], () => c.heaters, (v) => (c.heaters = v)));
+    ctl(d, "Spray", seg([["auto", "Auto"], ["open", "Open"], ["closed", "Closed"]], () => c.spray, (v) => (c.spray = v)));
+    ctl(d, "Makeup / letdown", seg([["auto", "Auto"], ["manual", "Manual"], ["off", "Off"]], () => c.cvsMode, (v) => (c.cvsMode = v)));
+    ctl(d, "Net charging", slider(-6, 9.5, 0.5, () => (c.cvsMode === "manual" ? c.cvsMan : s.cvs.W), (v) => { c.cvsMode = "manual"; c.cvsMan = v; }, (v) => v.toFixed(1) + " kg/s"));
+    d = sec("Steam & feedwater");
+    ctl(d, "Main feed pumps", wrap(toggle("Running", () => c.mfp && s.mfpOn.some((x) => x), (v) => R.mfp(v))));
+    for (const i of [0, 1]) {
+      ctl(d, `SG-${i + 1} feed`, seg([["auto", "Auto"], ["manual", "Manual"]], () => c.fw[i], (v) => (c.fw[i] = v)));
+      ctl(d, `SG-${i + 1} feed valve`, slider(0, 120, 1, () => (c.fw[i] === "manual" ? c.fwMan[i] : (s.sg[i].Wfw / 1180) * 100), (v) => { c.fw[i] = "manual"; c.fwMan[i] = v; }, (v) => v.toFixed(0) + "%"));
+    }
+    ctl(d, "Startup feed", seg([["auto", "Auto"], ["on", "On"], ["off", "Off"]], () => c.sufw, (v) => (c.sufw = v)));
+    ctl(d, "MSIVs", wrap(...[0, 1].map((i) => toggle(`MSIV ${i + 1} open`, () => s.sg[i].msiv, (v) => R.msiv(i, v)))));
+    for (const i of [0, 1]) ctl(d, `SG-${i + 1} PORV`, seg([["auto", "Auto"], ["open", "Open"], ["closed", "Shut"]], () => c.porv[i], (v) => (c.porv[i] = v)));
+  }
+  if (tab === "safety") {
+    let d = sec("Automatic protection");
+    d.appendChild(h("p", "note", "Each of these is armed in a real plant. Switch them off and nothing will stop you."));
+    ctl(d, "Reactor trips", toggle("Protection system", () => c.rpsArmed, (v) => (c.rpsArmed = v)));
+    ctl(d, "Backup trips", toggle("Diverse actuation", () => c.dasArmed, (v) => (c.dasArmed = v)));
+    ctl(d, "Safeguards", toggle("Auto S signal", () => c.esfArmed, (v) => (c.esfArmed = v)));
+    ctl(d, "Depressurization", toggle("Auto ADS", () => c.adsArmed, (v) => (c.adsArmed = v)));
+    ctl(d, "Containment cooling", toggle("Auto PCS", () => c.pcsAuto, (v) => (c.pcsAuto = v)));
+    ctl(d, "Pump trip on CMT", toggle("RCP auto trip", () => c.rcpAutoTrip, (v) => (c.rcpAutoTrip = v)));
+    ctl(d, "Diesels", toggle("Auto start", () => c.dgAuto, (v) => (c.dgAuto = v)));
+    ctl(d, "Hydrogen", toggle("Igniters armed", () => c.igniters, (v) => (c.igniters = v)));
+    d = sec("Manual actuation");
+    ctl(d, "Safeguards", wrap(btn("Actuate S", () => R.safeguards(), "warn"), btn("Reset S", () => R.resetS())));
+    ctl(d, "Core makeup tanks", wrap(...[0, 1].map((i) => toggle(`CMT ${i + 1}`, () => s.cmt[i].act, (v) => R.cmt(i, v)))));
+    ctl(d, "PRHR heat exchanger", wrap(toggle("In service", () => s.prhr.act, (v) => R.prhr(v))));
+    ctl(d, "ADS stages", wrap(...[0, 1, 2, 3].map((i) => { const b = btn(`ADS-${i + 1}`, () => R.ads(i), i === 3 ? "warn" : ""); live.push(() => b.classList.toggle("on", s.adsCmd[i])); return b; })));
+    ctl(d, "IRWST", wrap(toggle("Gravity injection", () => s.irwst.inj, (v) => v && R.irwst())));
+    ctl(d, "Accumulators", wrap(...[0, 1].map((i) => toggle(`Isolate ${i + 1}`, () => s.acc[i].iso, (v) => R.accIso(i, v)))));
+    ctl(d, "Normal RHR", wrap(toggle("RNS pumps", () => s.rns.on, (v) => R.rns(v))));
+    ctl(d, "Containment", wrap(toggle("PCS water", () => s.pcs.on, (v) => R.pcs(v)), toggle("Isolated", () => s.ct.isolated, (v) => R.ctmtIso(v))));
+    ctl(d, "Severe accident", wrap(toggle("Flood cavity", () => s.cavity.flood, (v) => R.cavity(v), "warn")));
+    ctl(d, "Diesel generators", wrap(...[0, 1].map((i) => toggle(`DG ${i + 1}`, () => s.dg[i].st === "running" || s.dg[i].st === "starting", (v) => R.dg(i, v)))));
+    ctl(d, "Stuck valves", wrap(btn("Close PSV 1", () => R.closePSV(0)), btn("Close PSV 2", () => R.closePSV(1)), btn("Gag SG-1 safety", () => R.sgSafetyClose(0)), btn("Gag SG-2 safety", () => R.sgSafetyClose(1))));
+    d.appendChild(h("p", "note", "When the core exit thermocouples pass 650 °C, the severe accident guidelines say: flood the cavity. Water around the vessel keeps a melted core inside it."));
+  }
+  if (tab === "faults") {
+    let d = sec("Random faults");
+    ctl(d, "Frequency", seg([["off", "Off"], ["realistic", "Real"], ["frequent", "Often"], ["chaos", "Chaos"]], () => c.faultMode, (v) => (c.faultMode = v)));
+    d.appendChild(h("p", "note", "Real: plant-like rates (a few events a year, so mostly calm). Often: one every ~15 min. Chaos: every ~2 min. Valves and pumps also fail on demand more often at higher settings."));
+    const grp = (title, items) => { const g = sec(title); g.appendChild(wrap(...items.map(([k, l, cls]) => btn(l, () => R.fault(k), cls || "warn")))); };
+    grp("Coolant leaks", [["sbloca", "Small leak (instrument line)"], ["sbloca2", "10 cm LOCA"], ["dvi", "DVI line break"], ["hlbreak", "Hot leg break"], ["lbloca", "Large-break LOCA", "bad"], ["psvleak", "Safety valve sticks open"], ["sgtr1", "SG tube rupture"], ["sgtr5", "6 tubes rupture", "bad"]]);
+    grp("Steam & feed", [["mslb-in", "Steam line break (inside)", "bad"], ["mslb-out", "Steam line break (outside)"], ["fwlb", "Feed line break"], ["mfp", "Lose main feedwater"], ["fwvalve", "Feed valve fails"], ["cond", "Lose condenser vacuum"]]);
+    grp("Power & machines", [["loop", "Loss of offsite power"], ["sbo", "Station blackout", "bad"], ["grid", "Restore grid", ""], ["turbtrip", "Turbine trip"], ["loadrej", "Full load rejection"], ["gov", "Governor fails"], ["sv", "Stop valves seize"], ["rcptrip", "RCP trips"], ["locked", "RCP seizes", "bad"]]);
+    grp("Reactivity", [["eject", "Rod ejection", "bad"], ["droprod", "Dropped rod"], ["stuck", "Stuck rod"], ["rodwd", "Runaway rod withdrawal", "bad"], ["atws", "Trip breakers fail"], ["dilute", "Boron dilution"]]);
+    grp("Other", [["spray", "Spray valve sticks open"], ["heaters", "Heaters stuck on"], ["quake", "Earthquake", "bad"], ["fix", "Repair everything", ""]]);
+    d = sec("Instrument channels");
+    d.appendChild(h("p", "note", "Controllers and your displays read one channel; the protection system votes 2 out of 4. A lying sensor can steer the plant somewhere bad."));
+    for (const k in R.INST) ctl(d, R.INST[k].name, seg([["ok", "OK"], ["high", "High"], ["low", "Low"], ["frozen", "Stuck"]], () => s.inst[k].mode, (v) => R.setInst(k, v)));
+    ctl(d, "Displays", toggle("Show true values", () => showTrue, (v) => (showTrue = v)));
+  }
+  if (tab === "plant") {
+    const groups = readings();
+    for (const [title, rows] of groups) {
+      const d = sec(title); const t = h("table", "read"); d.appendChild(t);
+      for (const [l, f, dev] of rows) { const tr = h("tr"); const a = h("td", null, l), b = h("td"); tr.append(a, b); t.appendChild(tr); live.push(() => { b.innerHTML = f(); b.classList.toggle("dev", !!(dev && dev())); }); }
+    }
+  }
+  if (tab === "trends") {
+    const d = sec("Trends"); d.id = "trend";
+    const CH = [
+      ["Power", [["n", "Neutron flux", "#4fd1ff", 100], ["pth", "Thermal", "#ffb347", 100]], "%"],
+      ["Pressure", [["P", "RCS MPa", "#ff6b9d", 1], ["ps", "Steam MPa", "#9be564", 1]], ""],
+      ["Temperatures", [["thot", "Thot", "#ff7a4a", 1], ["tavg", "Tavg", "#ffd166", 1], ["tcold", "Tcold", "#5ee7ff", 1]], "°C"],
+      ["Levels", [["pzrL", "Pressurizer", "#b48cff", 100], ["sg0", "SG-1", "#6be3a5", 1], ["sg1", "SG-2", "#3fd3b0", 1]], "%"],
+      ["Hottest cladding", [["pct", "PCT", "#ff4d4d", 1]], "°C"],
+      ["Containment", [["ctP", "kPa", "#7cc4ff", 1000], ["h2", "H₂ %×10", "#ffb02e", 10]], ""],
+      ["Reactivity & xenon", [["rho", "pcm", "#ff8fab", 1], ["xe", "Xe ×1000", "#c77dff", 1000]], ""],
+    ];
+    for (const [title, series, unit] of CH) {
+      const cv = h("canvas"); const lab = h("div", "note", ""); d.append(lab, cv);
+      live.push(() => drawTrend(cv, lab, title, series, unit));
+    }
+  }
+}
+function ind(key, v) { if (showTrue) return v; const c = R.s.inst[key]; if (!c || c.mode === "ok") return v; return c.mode === "high" ? R.INST[key].hi : c.mode === "low" ? R.INST[key].lo : c.v; }
+function readings() {
+  const s = R.s, C = R.consts, T = R.water;
+  const dv = (k) => () => R.s.inst[k].mode !== "ok" && !showTrue;
+  const pct = (x) => fmt(x * 100, 1) + "%";
+  return [
+    ["Core", [
+      ["Neutron flux (power range)", () => fmt(ind("flux", s.n) * 100, s.n < 0.01 ? 4 : 1) + "%", dv("flux")],
+      ["Thermal power", () => fmt(s.Pth / 1e6, 0) + " MW"],
+      ["Decay heat", () => fmt(s.Pdec / 1e6, 1) + " MW"],
+      ["Reactivity", () => fmt(s.rho * 1e5, 0) + " pcm (β = " + fmt(s.beta * 1e5, 0) + ")"],
+      ...Object.entries({ boron: "· boron", xenon: "· xenon", doppler: "· Doppler (fuel temp)", moderator: "· moderator & voids", rods: "· control rods", faults: "· ejected/stuck rods", excess: "· fuel excess" }).map(([k, l]) => [l, () => fmt(s.rp[k], 0) + " pcm"]),
+      ["Startup rate", () => fmt(s.sur, 2) + " dpm"],
+      ["Boron", () => fmt(s.boron, 0) + " ppm"],
+      ["Xenon (× equilibrium)", () => fmt(s.X, 3)],
+      ["Peaking factor Fq", () => fmt(s.Fq, 2)],
+      ["DNB ratio (hot spot)", () => (s.dnb ? "<b style='color:#ff8c8c'>IN DNB</b>" : fmt(s.dnbr, 2))],
+      ["Average fuel", () => fmt(s.Tf, 0) + " °C"],
+      ["Hottest fuel centreline", () => fmt(s.Tcl_ctr, 0) + " °C"],
+      ["Hottest cladding", () => fmt(s.pct, 0) + " °C"],
+      ["Core covered", () => pct(s.cov)],
+    ]],
+    ["Reactor coolant system", [
+      ["Pressure", () => fmt(ind("pzrP", s.P), 2) + " MPa", dv("pzrP")],
+      ["Pressurizer level", () => pct(ind("pzrL", s.pzrLevel)) + (s.pzrSolid ? " SOLID" : ""), dv("pzrL")],
+      ["Tavg / program", () => fmt(ind("tavg", R.tavg()), 1) + " / " + fmt(R.tref(), 1) + " °C", dv("tavg")],
+      ["Hot legs", () => fmt(s.T.hl[0], 1) + " / " + fmt(s.T.hl[1], 1) + " °C"],
+      ["Cold legs", () => fmt(s.T.cl[0], 1) + " / " + fmt(s.T.cl[1], 1) + " °C"],
+      ["Core outlet", () => fmt(s.T.core, 1) + " °C"],
+      ["Subcooling margin", () => fmt(T.Tsat(s.P) - s.T.core, 1) + " °C"],
+      ["Loop flows", () => fmt((s.W[0] / C.WLOOP) * 100, 0) + "% / " + fmt((s.W[1] / C.WLOOP) * 100, 0) + "%"],
+      ["Natural circulation", () => fmt(s.Wnc, 0) + " kg/s"],
+      ["Coolant inventory", () => fmt(s.Mliq / 1000, 1) + " t"],
+      ["Voids in loops", () => pct(s.alphaInv)],
+      ["Heaters / spray", () => fmt(s.heaterQ / 1e3, 0) + " kW / " + fmt(s.sprayPos * 100, 0) + "%"],
+      ["Net charging", () => fmt(s.cvs.W, 1) + " kg/s"],
+      ["Safety valves", () => s.psv.map((x, i) => (x > 0 ? (s.psvStuck[i] ? "STUCK" : "open") : "shut")).join(" / ")],
+      ["Breaks", () => (s.breaks.length ? s.breaks.map((b) => fmt(b.W || 0, 0)).join(", ") + " kg/s" : "none")],
+    ]],
+    ["Steam generators & turbine", [
+      ["SG-1 / SG-2 pressure", () => fmt(s.sg[0].P, 2) + " / " + fmt(s.sg[1].P, 2) + " MPa"],
+      ["SG-1 level (narrow)", () => fmt(ind("sg0", s.sg[0].nr), 1) + "%", dv("sg0")],
+      ["SG-2 level (narrow)", () => fmt(ind("sg1", s.sg[1].nr), 1) + "%", dv("sg1")],
+      ["Wide-range levels", () => fmt(s.sg[0].wr, 0) + "% / " + fmt(s.sg[1].wr, 0) + "%"],
+      ["Steam / feed SG-1", () => fmt(s.sg[0].Wst, 0) + " / " + fmt(s.sg[0].Wfw + s.sg[0].Wsu, 0) + " kg/s"],
+      ["Steam / feed SG-2", () => fmt(s.sg[1].Wst, 0) + " / " + fmt(s.sg[1].Wfw + s.sg[1].Wsu, 0) + " kg/s"],
+      ["Tube leak flow", () => fmt(s.sg[0].Wsgtr + s.sg[1].Wsgtr, 1) + " kg/s"],
+      ["Feedwater temp", () => fmt(s.Tfw, 0) + " °C"],
+      ["Turbine steam / dumps", () => fmt(s.Wturb, 0) + " / " + fmt(s.Wdump, 0) + " kg/s"],
+      ["Generator", () => fmt(s.turb.mwe, 0) + " MWe · " + fmt(s.turb.speed * 1800, 0) + " rpm"],
+      ["Heat to cooling towers", () => fmt(s.qReject / 1e6, 0) + " MW"],
+    ]],
+    ["Passive safety", [
+      ["CMT levels", () => pct(s.cmt[0].M / C.CMT0) + " / " + pct(s.cmt[1].M / C.CMT0)],
+      ["Accumulators", () => pct(s.acc[0].M / C.ACC0) + " / " + pct(s.acc[1].M / C.ACC0)],
+      ["ADS stages open", () => s.ads.map((x) => (x > 0 ? Math.round(x * 100) + "%" : "–")).join(" ")],
+      ["IRWST level / temp", () => pct(s.irwst.M / C.IRWST0) + " · " + fmt(s.irwst.T, 0) + " °C"],
+      ["IRWST injection", () => fmt(s.irwst.Winj + s.irwst.Wrec, 0) + " kg/s"],
+      ["PRHR heat removal", () => fmt((s.prhr.Q + (s.prhr.Qs || 0)) / 1e6, 1) + " MW"],
+      ["PCS water left", () => pct(s.pcs.M / C.PCS0) + " (" + fmt(s.pcs.M > 0 && s.pcs.W > 0 ? s.pcs.M / s.pcs.W / 3600 : 0, 0) + " h)"],
+      ["Cavity flooded", () => pct(clamp(s.cavity.M / 9e5, 0, 1))],
+    ]],
+    ["Containment", [
+      ["Pressure", () => fmt(s.ct.P * 1000, 0) + " kPa (design 508)"],
+      ["Atmosphere", () => fmt(s.ct.T, 0) + " °C · steam " + fmt(s.ct.stpct, 0) + "%"],
+      ["Hydrogen", () => fmt(s.ct.h2pct, 2) + "% (" + fmt(s.ct.H2, 0) + " kg)"],
+      ["Steel shell", () => fmt(s.ct.Tsh, 0) + " °C"],
+      ["Sump water", () => fmt(s.ct.sump / 1000, 0) + " t"],
+      ["Integrity", () => (s.ct.failed ? "<b style='color:#ff8c8c'>FAILED</b>" : s.ct.isolated ? "isolated" : "OPEN to outside")],
+    ]],
+    ["Damage & release", [
+      ["Fuel rods breached", () => pct(s.dmg.clad)],
+      ["Core melted", () => pct(s.dmg.melt)],
+      ["Cladding oxidized", () => pct(s.dmg.ecr)],
+      ["Hydrogen made", () => fmt(s.dmg.h2, 0) + " kg"],
+      ["Vessel", () => (s.dmg.breach ? "<b style='color:#ff8c8c'>BREACHED</b>" : s.dmg.relocated ? "holding molten core" : "intact")],
+      ["Released to environment", () => fmt(s.relTBq || 0, s.relTBq < 10 ? 3 : 0) + " TBq (I-131 eq.)"],
+      ["Release rate", () => fmt(s.fp.rate, 4) + " TBq/s"],
+      ["Dose rate 1 km downwind", () => fmt(s.doseRate, s.doseRate < 1 ? 4 : 0) + " mSv/h"],
+      ["INES", () => String(s.ines)],
+    ]],
+    ["Electrical", [
+      ["Offsite grid", () => (s.grid ? "available" : "<b style='color:#ff8c8c'>lost</b>")],
+      ["Main AC buses", () => (s.acMain ? "powered" : "dead")],
+      ["Diesels", () => s.dg.map((d) => d.st).join(" / ")],
+      ["Batteries", () => pct(s.batt) + " (" + fmt(s.batt * 72, 0) + " h)"],
+    ]],
+  ];
+}
+function drawTrend(cv, lab, title, series, unit) {
+  const tr = R.s.trend; const dpr = Math.min(2, devicePixelRatio);
+  const W = cv.clientWidth * dpr, H = cv.clientHeight * dpr;
+  if (cv.width !== W) { cv.width = W; cv.height = H; }
+  const g = cv.getContext("2d"); g.clearRect(0, 0, W, H);
+  if (tr.length < 2) { lab.textContent = title; return; }
+  let lo = Infinity, hi = -Infinity;
+  for (const [k, , , m] of series) for (const p of tr) { const v = p[k] * m; if (v < lo) lo = v; if (v > hi) hi = v; }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const t0 = tr[0].t, t1 = tr[tr.length - 1].t;
+  g.strokeStyle = "rgba(255,255,255,.06)"; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, (H * i) / 4); g.lineTo(W, (H * i) / 4); g.stroke(); }
+  for (const [k, , col, m] of series) {
+    g.strokeStyle = col; g.lineWidth = 1.6 * dpr; g.beginPath();
+    tr.forEach((p, i) => { const x = ((p.t - t0) / Math.max(1e-6, t1 - t0)) * W, y = H - ((p[k] * m - lo) / (hi - lo)) * H; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+  g.fillStyle = "#8a93a8"; g.font = `${10 * dpr}px Consolas, monospace`;
+  g.fillText(fmt(hi, 1), 4, 12 * dpr); g.fillText(fmt(lo, 1), 4, H - 4);
+  const last = tr[tr.length - 1];
+  lab.innerHTML = `<b style="color:var(--text)">${title}</b> · last ${fmtT(t1 - t0)} · ` + series.map(([k, l, col, m]) => `<span style="color:${col}">${l} ${fmt(last[k] * m, 1)}${unit}</span>`).join(" · ");
+}
+
+// ---------- component info ----------
+const INFO = {
+  vessel: ["Reactor vessel", "4 m wide, 12 m tall, 20 cm of steel. Inside: 157 fuel assemblies, 17 million pellets of uranium oxide, and 69 rod cluster control assemblies hanging from drive mechanisms on the head.", (s) => [["Neutron flux", fmt(s.n * 100, 2) + "%"], ["Core outlet", fmt(s.T.core, 1) + " °C"], ["Hottest cladding", fmt(s.pct, 0) + " °C"], ["Core covered", fmt(s.cov * 100, 0) + "%"], ["Status", s.dmg.breach ? "breached" : s.dmg.relocated ? "molten core inside" : "intact"]]],
+  core: ["Reactor core", "Where fission happens. The blue glow is Cherenkov light: electrons moving faster than light travels in water. If the water goes, the glow turns red.", (s) => [["Power", fmt(s.Pth / 1e6, 0) + " MW"], ["Reactivity", fmt(s.rho * 1e5, 0) + " pcm"], ["Fuel average", fmt(s.Tf, 0) + " °C"], ["DNB ratio", s.dnb ? "IN DNB" : fmt(s.dnbr, 2)], ["Melted", fmt(s.dmg.melt * 100, 1) + "%"]]],
+  sg0: ["Steam generator 1", "10,000 U-tubes carry 320 °C reactor water; the outside boils feedwater into steam for the turbine. Also loop 1's heat sink for natural circulation.", (s) => sgRows(s, 0)],
+  sg1: ["Steam generator 2", "Same as SG-1, on the pressurizer loop.", (s) => sgRows(s, 1)],
+  pzr: ["Pressurizer", "Keeps the reactor water at 15.5 MPa so it can be 320 °C and still not boil. Heaters at the bottom, spray at the top, a steam bubble in between.", (s) => [["Pressure", fmt(s.P, 2) + " MPa"], ["Level", fmt(s.pzrLevel * 100, 1) + "%"], ["Heaters", fmt(s.heaterQ / 1e3, 0) + " kW"], ["Spray", fmt(s.sprayPos * 100, 0) + "%"], ["Safety valves", s.psv.map((x) => (x > 0 ? "open" : "shut")).join(" / ")]], [["Spray open", (R) => (R.s.ctl.spray = "open")], ["Heaters on", (R) => (R.s.ctl.heaters = "on")], ["Auto", (R) => { R.s.ctl.spray = "auto"; R.s.ctl.heaters = "auto"; }]]],
+  cmt0: ["Core makeup tanks", "Two 70 m³ tanks of heavily borated water at full reactor pressure. When valves open they drain by gravity into the vessel: no pumps, no power.", (s) => [["CMT-1", fmt((s.cmt[0].M / R.consts.CMT0) * 100, 0) + "% · " + (s.cmt[0].act ? "open" : "closed")], ["CMT-2", fmt((s.cmt[1].M / R.consts.CMT0) * 100, 0) + "% · " + (s.cmt[1].act ? "open" : "closed")]], [["Open both", (R) => { R.cmt(0, true); R.cmt(1, true); }]]],
+  cmt1: null,
+  acc0: ["Accumulators", "Nitrogen-pressurized tanks that dump borated water in fast once reactor pressure falls below 4.8 MPa.", (s) => s.acc.map((a, i) => [`ACC-${i + 1}`, fmt((a.M / R.consts.ACC0) * 100, 0) + "% · " + fmt(a.W, 0) + " kg/s" + (a.iso ? " (isolated)" : "")])],
+  acc1: null,
+  irwst: ["IRWST and PRHR", "2,100 tonnes of borated water inside containment, above the reactor. It is the heat sink for the passive heat exchanger (PRHR), the quench tank for ADS steam, and the gravity-fed water supply once the reactor is depressurized.", (s) => [["Level", fmt((s.irwst.M / R.consts.IRWST0) * 100, 0) + "%"], ["Temperature", fmt(s.irwst.T, 0) + " °C"], ["PRHR heat", fmt((s.prhr.Q + (s.prhr.Qs || 0)) / 1e6, 1) + " MW"], ["Injection", fmt(s.irwst.Winj, 0) + " kg/s"]], [["PRHR on", (R) => R.prhr(true)], ["Inject", (R) => R.irwst()]]],
+  prhr: null,
+  ads: ["Automatic Depressurization System", "Four stages of valves that open in sequence to vent the reactor down to containment pressure, so the IRWST can flow in by gravity. Stage 4 uses explosive squib valves.", (s) => s.ads.map((x, i) => [`Stage ${i + 1}`, x > 0 ? Math.round(x * 100) + "% open" : "shut"]), [["ADS-1", (R) => R.ads(0)], ["ADS-4", (R) => R.ads(3)]]],
+  pcs: ["Passive containment cooling", "A 3,000 m³ tank on the roof. Water runs down the steel containment dome and evaporates, while air rises between the steel and the concrete like a chimney. 72 hours without any power.", (s) => [["Water left", fmt((s.pcs.M / R.consts.PCS0) * 100, 0) + "%"], ["Flow", fmt(s.pcs.W, 1) + " kg/s"], ["Heat removed", fmt(s.pcs.Q / 1e6, 1) + " MW"]], [["Start", (R) => R.pcs(true)]]],
+  containment: ["Steel containment vessel", "40 m wide, 4.5 cm of steel, design pressure 508 kPa. The last barrier between the core and the world.", (s) => [["Pressure", fmt(s.ct.P * 1000, 0) + " kPa"], ["Temperature", fmt(s.ct.T, 0) + " °C"], ["Hydrogen", fmt(s.ct.h2pct, 2) + "%"], ["Integrity", s.ct.failed ? "FAILED" : "intact"]]],
+  shield: ["Shield building", "Reinforced concrete around the steel containment. It shields radiation, takes aircraft impacts and forms the air channel for passive cooling.", (s) => [["Air inlets", "open, always"]]],
+  turbine: ["Turbine", "One high-pressure and three low-pressure stages on one shaft at 1,800 rpm.", (s) => [["Steam", fmt(s.Wturb, 0) + " kg/s"], ["Speed", fmt(s.turb.speed * 1800, 0) + " rpm"], ["State", s.turb.destroyed ? "destroyed" : s.turb.latched ? "latched" : "tripped"]], [["Trip", (R) => R.tripTurbine()], ["Latch", (R) => R.latchTurbine()]]],
+  generator: ["Generator", "1,117 MW of electricity at full load. 24 kV, stepped up to the grid.", (s) => [["Output", fmt(s.turb.mwe, 0) + " MWe"], ["Breaker", s.turb.breaker ? "closed" : "open"]], [["Open breaker", (R) => R.openBreaker()]]],
+  tower: ["Cooling towers", "About two thirds of the reactor's heat ends up here. The plume is condensed water vapour.", (s) => [["Heat rejected", fmt(s.qReject / 1e6, 0) + " MW"]]],
+};
+function sgRows(s, i) { const g = s.sg[i]; return [["Pressure", fmt(g.P, 2) + " MPa"], ["Level (NR/WR)", fmt(g.nr, 0) + "% / " + fmt(g.wr, 0) + "%"], ["Heat", fmt(g.Q / 1e6, 0) + " MW"], ["Steam / feed", fmt(g.Wst, 0) + " / " + fmt(g.Wfw + g.Wsu, 0) + " kg/s"], ["Tube leak", fmt(g.Wsgtr, 1) + " kg/s"], ["MSIV", g.msiv ? "open" : "closed"]]; }
+const ALIAS = { cmt1: "cmt0", acc1: "acc0", prhr: "irwst", hotleg0: "hl", hotleg1: "hl", coldleg0: "cl", coldleg1: "cl", steam0: "steam", steam1: "steam", msiv0: "steam", msiv1: "steam", relief0: "steam", relief1: "steam", valvehouse: "steam", condenser: "turbine", msr: "turbine", fwpump: "turbine", transformer: "generator", aux: "shield", annex: "shield", dg0: "dg", dg1: "dg", rcp0: "rcp", rcp1: "rcp", rcp2: "rcp", rcp3: "rcp" };
+INFO.hl = ["Hot legs", "The pipes carrying 321 °C water from the vessel to the steam generators. 79 cm across.", (s) => [["Loop 1 / 2", fmt(s.T.hl[0], 1) + " / " + fmt(s.T.hl[1], 1) + " °C"], ["Flow", fmt((s.W[0] / R.consts.WLOOP) * 100, 0) + "% / " + fmt((s.W[1] / R.consts.WLOOP) * 100, 0) + "%"]]];
+INFO.cl = ["Cold legs", "Four pipes returning 280 °C water from the pumps to the vessel.", (s) => [["Loop 1 / 2", fmt(s.T.cl[0], 1) + " / " + fmt(s.T.cl[1], 1) + " °C"]]];
+INFO.steam = ["Main steam lines & relief", "Steam leaves through isolation valves (MSIVs) in the valve house. Power-operated relief valves and spring safety valves vent to the sky if pressure climbs.", (s) => s.sg.map((g, i) => [`SG-${i + 1}`, `${fmt(g.P, 2)} MPa · MSIV ${g.msiv ? "open" : "shut"} · relief ${fmt(g.Wrelief, 0)} kg/s`]), [["Close MSIVs", (R) => { R.msiv(0, false); R.msiv(1, false); }], ["Open PORVs", (R) => (R.s.ctl.porv = ["open", "open"])]]];
+INFO.rcp = ["Reactor coolant pumps", "Four canned-motor pumps, sealed with no shaft seals to leak, hung straight off the steam generators. Each moves about 4.5 tonnes of water a second.", (s) => s.pumps.map((p) => [`RCP ${p.id}`, `${fmt(p.w * 100, 0)}% speed${p.locked ? " · SEIZED" : !p.on ? " · off" : ""}${p.wear > 0.05 ? " · wear " + fmt(p.wear * 100, 0) + "%" : ""}`]), [["Trip all", (R) => [0, 1, 2, 3].forEach((i) => R.pump(i, false))], ["Start all", (R) => [0, 1, 2, 3].forEach((i) => R.pump(i, true))]]];
+INFO.dg = ["Diesel generators", "Backup AC power for pumps and heaters. Not needed for safety in this design: the passive systems run on gravity, compressed gas and batteries.", (s) => s.dg.map((d, i) => [`DG ${i + 1}`, d.st])];
+let infoKey = null;
+function pick(comp) { infoKey = ALIAS[comp] || comp; if (!INFO[infoKey]) infoKey = null; renderInfo(true); }
+S.onPick(pick);
+$("infoX").onclick = () => { infoKey = null; renderInfo(); };
+function renderInfo(first) {
+  const box = $("info");
+  if (!infoKey) { box.style.display = "none"; $("ann").classList.remove("withinfo"); return; }
+  const [t, d, rows, acts] = INFO[infoKey];
+  box.style.display = "block"; $("ann").classList.add("withinfo");
+  if (first) {
+    $("infoT").textContent = t; $("infoD").textContent = d;
+    const b = $("infoB"); b.innerHTML = "";
+    for (const [l, fn] of acts || []) b.appendChild(btn(l, () => fn(R)));
+  }
+  $("infoR").innerHTML = rows(R.s).map(([a, v]) => `<tr><td>${a}</td><td>${v}</td></tr>`).join("");
+}
+
+// ---------- banners for big moments ----------
+let bannerShown = {};
+function banners() {
+  const s = R.s;
+  const show = (k, t, d) => { if (bannerShown[k]) return; bannerShown[k] = true; $("banT").textContent = t; $("banD").textContent = d; $("banner").style.display = "block"; sound.klaxon(); };
+  if (s.dmg.melt > 0.05) show("melt", "Core meltdown", `At ${fmtT(s.t)} the fuel began to melt. ${s.cavity.flood ? "The cavity is flooding: there's still a chance to hold it inside the vessel." : "Flood the reactor cavity (Safety tab) to try to keep it inside the vessel."}`);
+  if (s.dmg.breach) show("breach", "Reactor vessel breached", "Molten core is on the containment floor, attacking the concrete. Containment is all that is left.");
+  if (s.ct.failed) show("ctfail", "Containment failed", `Radioactive material is reaching the environment. INES ${s.ines} so far.`);
+  if (s.turb.destroyed) show("turb", "Turbine destroyed", "The turbine overspeeded until the blades let go. Steam and fire in the turbine hall.");
+  if (s.ines >= 7) show("ines7", "INES 7: major accident", `${fmt(s.relTBq, 0)} TBq released. Chernobyl and Fukushima are the only other level 7s.`);
+}
+
+// ---------- main loop ----------
+let last = performance.now(), fr = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (R) {
+    R.advance(dt);
+    const s = R.s, C = R.consts;
+    S.update(dt);
+    // HUD
+    const flux = ind("flux", s.n);
+    $("bPow").textContent = flux < 0.001 ? (flux * 100).toExponential(0) + "%" :fmt(flux * 100, flux < 0.1 ? 2 : 1) + "%";
+    $("bMwe").textContent = fmt(s.turb.mwe, 0);
+    $("bP").textContent = fmt(ind("pzrP", s.P), 2);
+    $("bTavg").textContent = fmt(ind("tavg", R.tavg()), 1);
+    $("bPct").textContent = fmt(s.pct, 0);
+    $("bPct").style.color = s.pct > 1200 ? "#ff6b6b" : s.pct > 650 ? "#ffb02e" : "";
+    $("bInes").textContent = s.ines; $("bInes").style.color = s.ines >= 5 ? "#ff6b6b" : s.ines >= 2 ? "#ffb02e" : "";
+    $("clock").textContent = (s.paused ? "PAUSED · " : "") + fmtT(s.t);
+    $("lag").textContent = s.lag && !s.paused ? "physics can't keep up: slowed" : "";
+    for (const [v, b] of speedBtns) b.classList.toggle("on", v ? v === s.speed && !s.paused : s.paused);
+    const o = $("outcome"); o.textContent = s.outcome;
+    o.className = /melt|breach|failed|syndrome|uncover|damage|ATWS|corium|Molten/i.test(s.outcome) ? "bad" : s.tripped ? "warn" : "";
+    $("scram").classList.toggle("done", s.tripped);
+    $("scram").textContent = s.tripped ? "TRIPPED · " + s.tripWhy.toUpperCase().slice(0, 30) : s.atws ? "TRIP FAILED: ATWS" : "REACTOR TRIP";
+    for (const k in vtb) vtb[k].classList.toggle("on", !!S.opt[k]);
+    qb.classList.toggle("on", S.opt.quality === "low");
+    // annunciators
+    annTiles();
+    for (const k in tiles) {
+      const on = !!s.alarms[k], t = tiles[k];
+      if (!on && acked[k]) delete acked[k];
+      const wasOn = t.classList.contains("on");
+      t.classList.toggle("on", on); t.classList.toggle("red", on && RED.has(k)); t.classList.toggle("flash", on && !acked[k]);
+      if (on && !wasOn && s.t > 1) sound.beep(RED.has(k) ? 660 : 990, 0.1);
+    }
+    updLog();
+    if ((fr++ & 1) === 0) { for (const f of live) f(); if (infoKey) renderInfo(); }
+    banners();
+  }
+  requestAnimationFrame(frame);
+}
+const logEl0 = logEl;
+start("full|boc");
+requestAnimationFrame(frame);
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.code === "Space") { e.preventDefault(); setSpeed(0); }
+  const n = "123456".indexOf(e.key); if (n >= 0) setSpeed(SPEEDS[n][0] || 1);
+  if (e.key === "s" || e.key === "S") { R.trip("Manual trip"); sound.klaxon(); }
+  if (e.key === "x" || e.key === "X") S.set("xray", !S.opt.xray);
+  if (e.key === "l" || e.key === "L") S.set("labels", !S.opt.labels);
+});
+if (!localStorage.getItem("gigawatt-help")) { $("help").style.display = "flex"; localStorage.setItem("gigawatt-help", "1"); }
+window.__gw = { get R() { return R; }, S, pick };
+</script>
+</body>
+</html>
