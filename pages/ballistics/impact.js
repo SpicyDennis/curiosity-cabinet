@@ -1,0 +1,993 @@
+// Ballistics Range: terminal ballistics on a 2D cross-section grid.
+// Typed-array cells (material, integrity, heat, damage flags), a fixed-size particle pool,
+// penetration budgets, ricochet, spall, fragmentation, HEAT jets, ERA, HESH, blast waves with
+// ray-cast shadowing, hypervelocity craters, fire and ammunition cook-off. Deterministic, so
+// it can rewind: snapshots every few frames, then re-simulate forward to any frame.
+window.BAL = window.BAL || {};
+(function (B) {
+  "use strict";
+  const W = 512, H = 288, N = W * H, PMAX = 9000, PI = Math.PI;
+  const MAT = B.MAT, NM = MAT.length;
+  const TE = new Float32Array(NM), TS = new Float32Array(NM), TJ = new Float32Array(NM), BL = new Float32Array(NM), IGN = new Uint8Array(NM), RHO = new Float32Array(NM);
+  const HARD = new Uint8Array(NM), SOFT = new Uint8Array(NM), BRIT = new Uint8Array(NM), ERA = new Uint8Array(NM), AMMO = new Uint8Array(NM), LOOSE = new Uint8Array(NM);
+  MAT.forEach((m, i) => { TE[i] = m.te; TS[i] = m.ts; TJ[i] = m.tj; BL[i] = m.blast; IGN[i] = m.ign ? Math.min(250, Math.round(m.ign / 2)) : 0; RHO[i] = m.rho; HARD[i] = (m.te >= 0.3 || m.hard) ? 1 : 0; SOFT[i] = m.soft ? 1 : 0; BRIT[i] = m.brittle ? 1 : 0; ERA[i] = m.era ? 1 : 0; AMMO[i] = m.ammo ? 1 : 0; LOOSE[i] = m.loose ? 1 : 0; });
+  const BURNRATE = new Uint8Array(NM);
+  MAT.forEach((m, i) => { BURNRATE[i] = !m.flam ? 0 : m.key === "foam" ? 9 : m.key === "ammo" ? 4 : m.key === "fuel" ? 2 : 3; });
+  const MID = B.MID;
+
+  const F_PATH = 1, F_CHAR = 2, F_SPALL = 4, F_CRACK = 8, F_BURN = 16, F_BRUISE = 32, F_MELT = 64, F_BLAST = 128;
+  const K = { DEBRIS: 1, FRAG: 2, SPALL: 3, FIRE: 4, SMOKE: 5, JET: 6, PELLET: 7, SPARK: 8, ERA: 9, EJECTA: 10, PLASMA: 11 };
+  B.PK = K;
+  const PEN_KIND = new Uint8Array(16); PEN_KIND[K.FRAG] = PEN_KIND[K.SPALL] = PEN_KIND[K.JET] = PEN_KIND[K.PELLET] = PEN_KIND[K.ERA] = 1;
+
+  class Impact {
+    constructor() {
+      this.W = W; this.H = H; this.N = N;
+      this.mat = new Uint8Array(N); this.orig = new Uint8Array(N); this.hp = new Uint8Array(N);
+      this.heat = new Uint8Array(N); this.flag = new Uint8Array(N); this.tag = new Uint8Array(N); this.noise = new Uint8Array(N);
+      for (let i = 0; i < N; i++) this.noise[i] = (Math.random() * 255) | 0;
+      this.px = new Float32Array(PMAX); this.py = new Float32Array(PMAX); this.vx = new Float32Array(PMAX); this.vy = new Float32Array(PMAX);
+      this.life = new Float32Array(PMAX); this.bud = new Float32Array(PMAX); this.kind = new Uint8Array(PMAX); this.pm = new Uint8Array(PMAX);
+      this.np = 0;
+      this.aux = {};
+      this.snaps = [];
+      this.s = null;
+      this.ready = false;
+    }
+
+    // ------------------------------------------------------------------ RNG
+    rnd() {
+      let t = (this.s.seed = (this.s.seed + 0x6D2B79F5) | 0);
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    gauss() { return (this.rnd() + this.rnd() + this.rnd() - 1.5) * 1.15; }
+
+    // ------------------------------------------------------------------ setup
+    setup(sc) {
+      this.sc = sc;
+      const r = sc.round, tg = sc.target, s = {};
+      this.s = s;
+      s.seed = sc.seed || 12345; s.t = 0; s.frame = 0; s.nextId = 1; s.events = []; s.done = false; s.slow = false; s.fireAcc = 0;
+      s.blasts = []; s.crater = null; s.wave = null; s.jet = null; s.fuze = -1; s.cook = {}; s.flash = 0; s.flashX = 0; s.flashY = 0;
+      s.box = [W, H, -1, -1];
+      // Layers (ERA, thickness scale, plate options)
+      let layers = tg.layers.map((l) => [l[0], l[1]]);
+      if (tg.plate) layers = [[sc.opts.plateMat || "rha", sc.opts.plateT || 0.025]];
+      if (sc.opts.thick && sc.opts.thick !== 1) layers = layers.map((l) => [l[0], l[1] >= 1e8 ? l[1] : l[0] === "air" ? l[1] : l[1] * sc.opts.thick]);
+      let objects = tg.objects.slice();
+      if (sc.opts.era && tg.era) {
+        const add = B.ERA_LAYERS.reduce((a, l) => a + l[1], 0);
+        layers = B.ERA_LAYERS.map((l) => [l[0], l[1]]).concat(layers);
+        objects = objects.map((o) => o.s === "r" ? Object.assign({}, o, { d0: o.d0 + add, d1: o.d1 + add }) : Object.assign({}, o, { dc: o.dc + add }));
+      }
+      this.layers = layers;
+      const pre = [0];
+      for (const l of layers) pre.push(pre[pre.length - 1] + l[1]);
+      this.layerEnd = pre;
+      const finiteDepth = layers.reduce((a, l) => a + (l[1] >= 1e8 ? 0 : l[1]), 0);
+      // Directions (grid y points down)
+      const alpha = sc.angle || 0;
+      let dir = [Math.cos(alpha), Math.sin(alpha)];
+      let nrm;
+      if (tg.kind === "side") { const sl = ((tg.slope || 0) + (sc.opts.slope || 0)) * PI / 180; nrm = [Math.cos(sl), Math.sin(sl)]; }
+      else nrm = [0, 1];
+      if (dir[0] * nrm[0] + dir[1] * nrm[1] < 0.02) { // grazing or impossible geometry: clamp to 88 deg
+        const a = Math.atan2(nrm[1], nrm[0]) - 88 * PI / 180 * Math.sign(dir[0] * nrm[1] - dir[1] * nrm[0] || 1);
+        dir = [Math.cos(a), Math.sin(a)];
+      }
+      const lv = [nrm[1], -nrm[0]];
+      this.dir = dir; this.nrm = nrm; this.lv = lv;
+      const cosT = dir[0] * nrm[0] + dir[1] * nrm[1];
+      s.obliq = Math.acos(Math.min(1, cosT));
+      // Mode
+      const v = sc.v, m = sc.m, KE = B.ke(m, v), ve = B.vEq(m, v);
+      const P0 = B.penetration(r, v, m);
+      s.P0 = P0; s.KE = KE;
+      let mode = "pen";
+      if (sc.hitType === "air") mode = "wave";
+      else if (r.nuke) mode = "nuke";
+      else if (sc.hitType === "prox") mode = "prox";
+      else if (r.cls === "rock" || (ve > 3500 && (r.L || r.d) / r.d < 4) || ve > 6000 || KE > 2e10) mode = "crater";
+      s.mode = mode;
+      // Expected reach for framing
+      let reach;
+      const crater = mode === "crater" ? this.craterSize(sc, layers, P0, ve, cosT) : null;
+      if (crater) reach = Math.max(crater.depth * 1.6, crater.rad * 1.2);
+      else if (mode === "wave" || mode === "nuke" || mode === "prox") reach = Math.max(finiteDepth, 2);
+      else {
+        let bud = P0, dd = 0;
+        for (const l of layers) {
+          const te = this.teFor(MID[l[0]], r.cls, v);
+          const tl = Math.min(l[1], 30) / Math.max(cosT, 0.1);
+          if (te * tl <= bud) { bud -= te * tl; dd += Math.min(l[1], 30); } else { dd += bud / Math.max(te, 1e-6) * cosT; bud = 0; break; }
+          if (bud <= 0) break;
+        }
+        reach = Math.min(Math.max(dd + 0.15 * finiteDepth, 0.1), Math.max(finiteDepth, dd) + 0.3);
+        if (tg.kind === "side") reach = Math.max(reach, Math.min(finiteDepth, 6));
+      }
+      const projLen = Math.max(r.L || r.d * 3, r.d);
+      let span = Math.max(reach * 1.25, projLen * 3, (r.d || 0.01) * 24, 0.06);
+      if (mode === "prox") span = Math.max(span, (r.hob || 7) * 2.6);
+      if (sc.pellets) span = Math.max(span, Math.min(sc.pellets.R * 2.4, 40));
+      span *= sc.opts.zoom || 1;
+      const cs = span / (W * 0.8);
+      this.cs = cs; s.cs = cs;
+      // Impact point (grid cells)
+      let Px, Py;
+      if (tg.kind === "side") { Px = W * 0.2; Py = H * 0.5 - (dir[1] / Math.max(dir[0], 0.2)) * W * 0.05; }
+      else { Px = W * 0.5 - (crater ? 0 : dir[0] / Math.max(dir[1], 0.15) * H * 0.12); Py = H * (crater ? 0.32 : 0.34); }
+      if (tg.kind === "area" && mode !== "crater") Py = H * 0.36;
+      this.P = [Px, Py];
+      // Rasterise
+      this.raster(objects, layers, sc.lateral || 0);
+      // Projectile
+      const startBack = Math.min(Px / Math.max(dir[0], 0.05), Py / Math.max(dir[1], 0.05), 0.12 * W) * 0.9;
+      const pr = {
+        on: mode === "wave" ? 0 : 1, x: Px - dir[0] * startBack, y: Py - dir[1] * startBack, dx: dir[0], dy: dir[1],
+        v, v0: v, f: 1, cls: r.cls, d: sc.d || r.d, L: projLen, yaw: 0, shape: 1, exp: 1, contact: 0, inHard: 0, hardLen: 0, hardMat: 0,
+        softLen: 0, fragged: 0, ric: 0, trail: [], cav: [], exitV: -1, depth: 0, stopped: 0,
+      };
+      if (sc.pellets) pr.on = 0;
+      s.p = pr;
+      this.np = 0;
+      if (sc.pellets) this.spawnPellets(sc, r, startBack);
+      // Time steps
+      let vmax = Math.max(Math.min(v, 2e5), 300);
+      if (r.he || r.hesh || r.nuke || this.hasAmmo) vmax = Math.max(vmax, 3200);
+      if (r.jet) vmax = Math.max(vmax, 8200);
+      if (mode === "crater") vmax = Math.max(Math.min(ve, 9000) * 0.5, 600);
+      s.dtFast = 0.45 * cs / vmax;
+      const travel = startBack * cs;
+      let event = (travel + reach) / Math.max(Math.min(v, 2e5), 1);
+      if (r.jet) event = Math.max(event, travel / v + reach / 3000);
+      if (r.he || r.hesh) event = Math.max(event, travel / v + 2.5 * span / 1500);
+      if (mode === "crater") event = crater.T * 1.6 + travel / Math.max(Math.min(v, 1e5), 1);
+      if (mode === "wave" || mode === "nuke" || mode === "prox") event = Math.max(event, span * 1.4 / 1200);
+      if (r.cls === "soft" || r.cls === "ball" || r.cls === "sphere") event = Math.max(event, travel / v + 0.004);
+      if (sc.pellets) event = Math.max(event, travel / v * 1.6 + 0.002);
+      s.event = event;
+      s.baseFrame = event / 260;
+      s.dtSlow = 0.004;
+      if (mode === "wave") s.dtFast = cs / Math.max(B.shockSpeed(sc.fx ? sc.fx.pAt : 0), 340);
+      // Mode-specific starts
+      if (mode === "wave") this.startWave(sc);
+      if (mode === "prox") { pr.on = 0; const back = (r.hob || 7) / Math.max(cosT, 0.2) / cs; this.detonate(Px - dir[0] * back, Py - dir[1] * back, true); this.log("Proximity fuze: burst " + B.fmtLen(r.hob || 7) + " short of the surface"); }
+      this.crater0 = crater;
+      this.snaps = [];
+      this.snapEvery = 8;
+      this.ready = true;
+      this.snapshot();
+      return this;
+    }
+
+    teFor(m, cls, v) {
+      let te = cls === "soft" || cls === "sphere" ? TS[m] : cls === "jet" ? TJ[m] : TE[m];
+      if ((cls === "rod" || cls === "ap") && v > 1500 && m) { // towards the hydrodynamic limit: resistance ~ sqrt(density)
+        const h = Math.min(1, (v - 1500) / 2000), hydro = Math.sqrt(RHO[m] / 7850);
+        te = te + (hydro - te) * h;
+      }
+      return te;
+    }
+
+    craterSize(sc, layers, P0, ve, cosT) {
+      const r = sc.round, tg = sc.target;
+      let depth, rad, T;
+      if (tg.kind === "area") {
+        const g0 = MAT[MID[layers[0][0]]];
+        const gk = g0.key === "water" ? "water" : g0.key === "ice" ? "ice" : g0.key === "rock" ? "rock" : "soil";
+        const fx = B.effects({ E: B.ke(sc.m, sc.v), surface: true, ground: gk, imp: { rho: r.rp || 3000, L: sc.d || r.d, v: ve, angle: sc.angle }, planet: sc.planet });
+        depth = fx.crater ? Math.max(fx.crater.depth, 0.02) : 0.1; rad = fx.crater ? fx.crater.D / 2 : 0.2;
+        const g = sc.planet.GM / (sc.planet.R * sc.planet.R);
+        T = Math.max(3 * depth / Math.max(ve, 1), 0.8 * Math.sqrt(2 * rad / g));
+      } else {
+        const hc = B.hypervelCrater(r, sc.v, sc.m);
+        // through layers: consume RHA-equivalent depth
+        let bud = Math.max(hc.depth, P0 * 0.6), dd = 0;
+        for (const l of layers) {
+          const te = Math.max(0.02, Math.sqrt(MAT[MID[l[0]]].rho / 7850));
+          if (l[0] === "air") { dd += l[1]; continue; }
+          if (te * l[1] <= bud) { bud -= te * l[1]; dd += l[1]; } else { dd += bud / te; bud = 0; break; }
+        }
+        depth = dd; rad = Math.max(hc.diam / 2, depth * 0.5); T = Math.max(6 * depth / Math.max(ve, 1), 2e-6);
+        rad = Math.min(rad, depth * 1.2 + 0.5 * (sc.d || r.d));
+      }
+      return { depth, rad, T };
+    }
+
+    raster(objects, layers, lateral) {
+      const cs = this.cs, [Px, Py] = this.P, n = this.nrm, lv = this.lv;
+      const pre = this.layerEnd, nl = layers.length;
+      const lmat = layers.map((l) => MID[l[0]]);
+      const tagNames = [], tagIdx = {};
+      const obs = objects.map((o) => {
+        let t = 0;
+        if (o.tag) { if (!(o.tag in tagIdx)) { tagIdx[o.tag] = tagNames.length + 1; tagNames.push({ name: o.tag, cells: 0, hit: 0, burned: 0, inj: 0, ammoW: o.ammoW || 0, vent: o.vent || 0 }); } t = tagIdx[o.tag]; }
+        return Object.assign({}, o, { m: MID[o.mat], t, r2: o.r ? o.r * o.r : 0 });
+      });
+      this.hasAmmo = tagNames.some((t) => t.ammoW > 0);
+      const { mat, orig, hp, tag, heat, flag } = this;
+      hp.fill(255); heat.fill(0); flag.fill(0); tag.fill(0);
+      for (let gy = 0; gy < H; gy++) {
+        const ry = (gy + 0.5 - Py) * cs;
+        for (let gx = 0; gx < W; gx++) {
+          const rx = (gx + 0.5 - Px) * cs;
+          const d = rx * n[0] + ry * n[1];
+          let m = 0;
+          if (d >= 0) { let k = 0; while (k < nl - 1 && d >= pre[k + 1]) k++; if (d < pre[k + 1]) m = lmat[k]; }
+          mat[gy * W + gx] = m;
+        }
+      }
+      // grid position of a (depth, lateral) point
+      const toG = (d, l) => { const L = l - lateral; return [Px + (d * n[0] + L * lv[0]) / cs, Py + (d * n[1] + L * lv[1]) / cs]; };
+      for (const o of obs) {
+        const pts = o.s === "r" ? [toG(o.d0, o.l0), toG(o.d1, o.l0), toG(o.d0, o.l1), toG(o.d1, o.l1)] : [toG(o.dc - o.r, o.lc - o.r), toG(o.dc + o.r, o.lc - o.r), toG(o.dc - o.r, o.lc + o.r), toG(o.dc + o.r, o.lc + o.r)];
+        let x0 = W, y0 = H, x1 = -1, y1 = -1;
+        for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+        x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W - 1, Math.ceil(x1)); y1 = Math.min(H - 1, Math.ceil(y1));
+        for (let gy = y0; gy <= y1; gy++) {
+          const ry = (gy + 0.5 - Py) * cs;
+          for (let gx = x0; gx <= x1; gx++) {
+            const rx = (gx + 0.5 - Px) * cs;
+            const d = rx * n[0] + ry * n[1], l = rx * lv[0] + ry * lv[1] + lateral;
+            let inside;
+            if (o.s === "r") inside = d >= o.d0 && d < o.d1 && l >= o.l0 && l < o.l1;
+            else { const a = d - o.dc, b = l - o.lc; inside = a * a + b * b < o.r2; }
+            if (inside) { const i = gy * W + gx; mat[i] = o.m; tag[i] = o.t; }
+          }
+        }
+      }
+      orig.set(mat);
+      for (let i = 0; i < N; i++) if (tag[i]) tagNames[tag[i] - 1].cells++;
+      this.tags = tagNames;
+      this.s.tags = tagNames.map((t) => ({ hit: 0, burned: 0, inj: 0 }));
+    }
+
+    spawnPellets(sc, r, startBack) {
+      const s = this.s, cs = this.cs, R = sc.pellets.R, n = Math.min(sc.pellets.n, 1500);
+      const [Px, Py] = this.P, d = this.dir;
+      const Pp = B.penetration(r, sc.v, r.m);
+      let inView = 0;
+      for (let k = 0; k < n; k++) {
+        // projected position of a pellet uniformly spread over a disk of radius R
+        let a, b; do { a = this.rnd() * 2 - 1; b = this.rnd() * 2 - 1; } while (a * a + b * b > 1);
+        const off = a * R / cs;
+        const ox = -d[1] * off, oy = d[0] * off;
+        const back = startBack * (1 + this.rnd() * 0.4);
+        const x = Px + ox - d[0] * back, y = Py + oy - d[1] * back;
+        if (y < -20 || y > H + 20 || x < -20) continue;
+        const sp = sc.v * (0.9 + this.rnd() * 0.15);
+        this.addP(x, y, d[0] * sp, d[1] * sp, 1, K.PELLET, Pp, r.inc ? 255 : 0);
+        inView++;
+      }
+      this.log(`${inView} of ${sc.pellets.n} pellets in this slice (pattern ${B.fmtLen(R * 2)} wide)`);
+    }
+
+    addP(x, y, vx, vy, life, kind, bud, pm) {
+      if (this.np >= PMAX) return -1;
+      const i = this.np++;
+      this.px[i] = x; this.py[i] = y; this.vx[i] = vx; this.vy[i] = vy; this.life[i] = life; this.kind[i] = kind; this.bud[i] = bud || 0; this.pm[i] = pm || 0;
+      return i;
+    }
+    log(text) { this.s.events.push({ t: this.s.t, text }); }
+    touch(x, y) { const b = this.s.box; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
+    heatCell(i, h) { if (h > this.heat[i]) { this.heat[i] = h > 255 ? 255 : h; this.touch(i % W, (i / W) | 0); } }
+    hitTag(i, how) { const t = this.tag[i]; if (!t) return; const st = this.s.tags[t - 1]; if (how === 1) st.hit++; else if (how === 2) st.burned++; else st.inj++; }
+
+    removeCell(i, fl) {
+      if (!this.mat[i]) return;
+      this.hitTag(i, 1);
+      this.mat[i] = 0; this.hp[i] = 0; this.flag[i] |= fl;
+    }
+
+    // ------------------------------------------------------------------ stepping
+    frame(speed) {
+      if (!this.ready || this.s.done) return 0;
+      const s = this.s;
+      const want = (s.slow ? 1 / 30 : s.baseFrame) * (speed || 1);
+      let simT = 0, n = 0;
+      const cap = s.slow ? 40 : 260;
+      while (simT < want && n < cap && !s.done) {
+        const dt = s.slow ? s.dtSlow : s.dtFast;
+        this.step(dt); simT += dt; n++;
+      }
+      this.limited = n >= cap && simT < want;
+      s.frame++;
+      if (s.frame % this.snapEvery === 0) this.snapshot();
+      return simT;
+    }
+
+    step(dt) {
+      const s = this.s;
+      s.t += dt;
+      if (s.p.on) this.stepProjectile(dt);
+      if (s.jet && s.jet.on) this.stepJet(dt);
+      const fast = this.stepParticles(dt);
+      for (const b of s.blasts) if (!b.done) this.stepBlast(b, dt);
+      if (s.crater && !s.crater.done) this.stepCrater(dt);
+      if (s.wave && !s.wave.done) this.stepWave(dt);
+      if (s.fuze >= 0 && s.t >= s.fuze) { s.fuze = -1; const p = s.p; this.detonate(p.x, p.y); }
+      if (s.jetAt && s.t >= s.jetAt.t) { const j = s.jetAt; s.jetAt = null; this.formJet(j.x, j.y); }
+      for (const k in s.cook) { const c = s.cook[k]; if (!c.done && s.t >= c.at) { c.done = 1; this.cookOff(+k); } }
+      s.flash *= Math.pow(0.3, dt / Math.max(s.dtFast * 20, 1e-9));
+      s.fireAcc += dt;
+      if (s.fireAcc >= 0.004) { s.fireAcc -= 0.004; this.stepFire(); }
+      const busy = s.p.on || (s.jet && s.jet.on) || fast || s.blasts.some((b) => !b.done) || (s.crater && !s.crater.done) || (s.wave && !s.wave.done) || s.jetAt || s.fuze >= 0;
+      if (!busy && !s.slow) { s.slow = true; s.slowStart = s.t; }
+      if (busy && s.slow) s.slow = false;
+      if (s.slow) {
+        const pend = Object.values(s.cook).some((c) => !c.done);
+        if (!pend && (!s.burning || s.t - s.slowStart > 12) && this.np === 0) s.done = true;
+        if (s.t - (s.slowStart || 0) > 25) s.done = true;
+      }
+    }
+
+    // Penetration of the main projectile
+    stepProjectile(dt) {
+      const s = this.s, p = s.p, r = this.sc.round, cs = this.cs;
+      const ds = p.v * dt / cs;
+      p.x += p.dx * ds; p.y += p.dy * ds;
+      if (p.trail.length === 0 || Math.abs(p.trail[p.trail.length - 2] - p.x) + Math.abs(p.trail[p.trail.length - 1] - p.y) > 2) p.trail.push(p.x, p.y);
+      if (p.x < -60 || p.y < -60 || p.x > W + 60 || p.y > H + 60) {
+        if (p.contact) { p.exitV = p.v; this.log(`Projectile left the frame at ${B.fmtSpeed(p.v)} (${Math.round(p.f * 100)}% of its punch left)`); }
+        p.on = 0; return;
+      }
+      const gx = p.x | 0, gy = p.y | 0;
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return;
+      const i = gy * W + gx;
+      const live = this.mat[i];
+      const m = live || ((this.flag[i] & F_PATH) && p.contact ? this.orig[i] : 0);
+      if (m) {
+        if (!p.contact) { p.contact = 1; if (this.onContact(p, i, m)) return; }
+        if (HARD[m] && !p.inHard) {
+          p.inHard = 1; p.hardLen = 0; p.hardMat = m;
+          if (!p.ric && this.tryRicochet(p, m)) return;
+          if (p.v > 600 && MAT[m].metal) for (let k = 0; k < 10; k++) { const a = Math.atan2(-p.dy, -p.dx) + this.gauss() * 0.9; const sp = 200 + this.rnd() * 600; this.addP(p.x - p.dx, p.y - p.dy, Math.cos(a) * sp, Math.sin(a) * sp, 0.002 + this.rnd() * 0.004, K.SPARK, 0, 0); }
+          if (r.inc && !p.incDone) { p.incDone = 1; this.incendiary(p.x, p.y, 1); }
+        }
+        p.lastMat = m;
+        if (ERA[live]) { this.eraBlast(gx, gy, p); }
+        const te = this.teFor(m, p.cls, p.v);
+        const hpk = live ? this.hp[i] / 255 : 1;
+        const cost = ds * cs * te * p.shape * hpk / s.P0;
+        p.f -= cost;
+        p.depth += ds * cs;
+        if (HARD[m]) p.hardLen += ds * cs;
+        // soft tissue: deposit energy for the temporary cavity, yaw and expansion
+        if (SOFT[m]) {
+          p.softLen += ds * cs;
+          const dEdx = s.KE * cost / (ds * cs);
+          const rmax = Math.min(0.25, 6e-4 * Math.sqrt(dEdx));
+          if (!p.cav.length || Math.hypot(p.cav[p.cav.length - 4] - p.x, p.cav[p.cav.length - 3] - p.y) > 1.5) p.cav.push(p.x, p.y, rmax, s.t);
+          this.bruise(p.x, p.y, rmax * 0.55 / cs, m);
+          if (r.yaw && p.softLen > r.yaw && p.yaw < PI / 2) {
+            p.yaw = Math.min(PI / 2, p.yaw + ds * cs / 0.03 * (PI / 2));
+            p.shape = 1 + (p.L / p.d - 1) * Math.sin(p.yaw) * 0.35;
+            if (r.frag && !p.fragged && p.yaw > 1.0 && p.v > 760) this.fragmentBullet(p);
+          }
+          if (r.exp && p.softLen > 0.008) { p.exp = Math.min(r.exp, p.exp + ds * cs / 0.02 * (r.exp - 1)); p.shape = p.exp; }
+        }
+        // carve the hole
+        const holeD = this.holeDiam(p, m);
+        this.carve(p.x, p.y, holeD / 2 / cs, F_PATH, p, m);
+        if (HARD[m] && p.v > 700) this.heatCell(i, 80 + (p.v / 30) | 0);
+        if (IGN[m] && p.v > 400) this.heatCell(i, r.inc ? 255 : 150);
+      } else if (p.inHard) {
+        p.inHard = 0;
+        if (p.f > 0 && (MAT[p.hardMat].metal || BRIT[p.hardMat])) this.spallOut(p);
+      }
+      // speed from the remaining budget
+      const f = Math.max(0, p.f);
+      if (p.cls === "rod") { p.v = p.v0 * Math.pow(f, 0.25); p.L = Math.max(p.d, (this.sc.round.L || p.L) * f); }
+      else p.v = p.v0 * Math.sqrt(f);
+      if (p.f <= 0) {
+        p.on = 0; p.v = 0; p.stopped = 1;
+        const mm = p.lastMat || this.mat[i] || p.hardMat;
+        this.log(`Stopped after ${B.fmtLen(p.depth)} of target (${MAT[mm] ? MAT[mm].name : "material"})`);
+        if ((p.cls === "soft" || p.cls === "sphere") && HARD[mm]) this.splash(p);
+        if (r.he && s.fuze < 0 && !p.det && r.fz !== "pd") s.fuze = s.t + 1e-5;
+      }
+    }
+
+    holeDiam(p, m) {
+      const d = p.d;
+      if (SOFT[m]) return d * Math.max(p.exp, 1) * (p.yaw > 0.3 ? 1 + (p.L / d - 1) * Math.sin(p.yaw) * 0.5 : 1);
+      if (p.cls === "rod") return d * 1.6;
+      if (BRIT[m] || LOOSE[m]) return d * 1.6;
+      return d * 1.15;
+    }
+
+    carve(cx, cy, rc, fl, p, m) {
+      const W_ = W, r = Math.max(rc, 0.5), r2 = r * r;
+      const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r));
+      const mat = this.mat;
+      for (let y = y0; y <= y1; y++) {
+        const dy = y + 0.5 - cy;
+        for (let x = x0; x <= x1; x++) {
+          const dx = x + 0.5 - cx;
+          if (dx * dx + dy * dy > r2) continue;
+          const i = y * W_ + x, mm = mat[i];
+          if (!mm) continue;
+          if (SOFT[mm] && r > 2 && dx * dx + dy * dy > r2 * 0.5) { this.flag[i] |= F_BRUISE; continue; }
+          this.removeCell(i, fl);
+          if (p && this.rnd() < 0.06 && this.np < PMAX - 500) {
+            const back = this.rnd() < 0.5 && p.depth < 4 * p.d;
+            const a = Math.atan2(back ? -p.dy : p.dy, back ? -p.dx : p.dx) + this.gauss() * 0.7;
+            const sp = (back ? 0.15 : 0.35) * Math.min(p.v, 3000) * (0.3 + this.rnd());
+            this.addP(x + 0.5, y + 0.5, Math.cos(a) * sp, Math.sin(a) * sp, 0.03 + this.rnd() * 0.08, K.DEBRIS, 0, mm);
+          }
+        }
+      }
+    }
+
+    bruise(cx, cy, rc, m) {
+      if (rc < 1) return;
+      const r2 = rc * rc, x0 = Math.max(0, (cx - rc) | 0), x1 = Math.min(W - 1, (cx + rc) | 0), y0 = Math.max(0, (cy - rc) | 0), y1 = Math.min(H - 1, (cy + rc) | 0);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+        if (dx * dx + dy * dy < r2) { const i = y * W + x; if (SOFT[this.mat[i]]) { if (!(this.flag[i] & F_BRUISE)) { this.flag[i] |= F_BRUISE; if (this.tag[i]) this.hitTag(i, 3); } } }
+      }
+    }
+
+    onContact(p, i, m) {
+      const s = this.s, r = this.sc.round;
+      this.log(`Contact at ${B.fmtSpeed(p.v)}, ${Math.round(s.obliq * 180 / PI)}° from the normal. Strike face: ${MAT[m].name}`);
+      s.flash = 1; s.flashX = p.x; s.flashY = p.y;
+      if (s.mode === "crater") { this.startCrater(p); return true; }
+      if (r.ll) { this.log("Less-lethal round: blunt impact"); }
+      if (r.jet) {
+        if (r.he) this.detonate(p.x - p.dx * 2, p.y - p.dy * 2, false, true);
+        if (r.tandem) this.tandemPrecursor(p);
+        s.jetAt = { t: s.t + (r.tandem ? 2e-4 : 4e-5), x: p.x - p.dx * (0.5 * r.d / this.cs), y: p.y - p.dy * (0.5 * r.d / this.cs) };
+        p.on = 0;
+        this.log("Fuze fires: liner collapses into a jet");
+        return true;
+      }
+      if (r.hesh) { this.hesh(p, i); return true; }
+      if (r.he && r.fz === "pd") { this.detonate(p.x, p.y); return true; }
+      if (r.he && r.fz === "delay") { s.fuze = s.t + (r.dly || 0.001); this.log(`Delay fuze armed: ${B.fmtTime(r.dly || 0.001)}`); }
+      if (r.nuke) { this.detonate(p.x, p.y); return true; }
+      return false;
+    }
+
+    tryRicochet(p, m) {
+      const n = this.nrm, cosT = Math.abs(p.dx * n[0] + p.dy * n[1]), th = Math.acos(Math.min(1, cosT));
+      const crit = B.ricochetAngle(this.sc.round, p.v);
+      if (th <= crit) return false;
+      p.ric = 1;
+      // reflect, keep a shallow exit angle
+      const dn = p.dx * n[0] + p.dy * n[1];
+      let rx = p.dx - 2 * dn * n[0], ry = p.dy - 2 * dn * n[1];
+      const tx = p.dx - dn * n[0], ty = p.dy - dn * n[1], tl = Math.hypot(tx, ty) || 1;
+      rx = rx * 0.35 + tx / tl * 0.65; ry = ry * 0.35 + ty / tl * 0.65;
+      const rl = Math.hypot(rx, ry); p.dx = rx / rl; p.dy = ry / rl;
+      p.f *= 0.55; p.v0 = p.v; p.f = 1; p.x -= n[0] * 1.5; p.y -= n[1] * 1.5; p.inHard = 0;
+      this.carve(p.x + n[0] * 1.2, p.y + n[1] * 1.2, Math.max(0.6, p.d / this.cs * 0.6), F_PATH, null, m);
+      for (let k = 0; k < 24; k++) { const a = Math.atan2(p.dy, p.dx) + this.gauss() * 0.5; const sp = 300 + this.rnd() * 900; this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.002 + this.rnd() * 0.006, K.SPARK, 0, 0); }
+      this.log(`Ricochet: ${Math.round(th * 180 / PI)}° obliquity is past the ~${Math.round(crit * 180 / PI)}° skip angle`);
+      return true;
+    }
+
+    spallOut(p) {
+      const m = p.hardMat, cs = this.cs;
+      const brittle = BRIT[m];
+      const plate = Math.max(0.3, Math.min(1.5, p.hardLen / (2 * p.d)));
+      const n = Math.min(260, Math.round((6 + 220 * Math.min(1, p.d / 0.03)) * Math.sqrt(Math.max(0, p.f)) * plate * (MAT[m].metal || brittle ? 1 : 0.25)));
+      if (n < 2) return;
+      const half = brittle ? 0.75 : 0.45, base = Math.atan2(p.dy, p.dx);
+      for (let k = 0; k < n; k++) {
+        const a = base + this.gauss() * half;
+        const sp = p.v * (0.25 + 0.55 * this.rnd());
+        const bud = Math.min(0.02, Math.max(0.0003, 0.003 * Math.sqrt(p.d / 0.02) * Math.pow(sp / 1000, 1.4)));
+        this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.06, K.SPALL, bud, m);
+      }
+      if (p.cls !== "rod" && p.cls !== "soft") this.addP(p.x, p.y, p.dx * p.v * 0.6, p.dy * p.v * 0.6, 0.06, K.SPALL, Math.min(0.03, 0.2 * p.hardLen), m);
+      this.log(`Perforated ${MAT[m].name} (${B.fmtLen(p.hardLen)} along the path): ${n} spall fragments`);
+      p.hardLen = 0;
+    }
+
+    fragmentBullet(p) {
+      p.fragged = 1;
+      const n = 8 + ((this.rnd() * 6) | 0), base = Math.atan2(p.dy, p.dx);
+      for (let k = 0; k < n; k++) {
+        const a = base + (this.rnd() < 0.5 ? 1 : -1) * (0.3 + this.rnd() * 0.8);
+        const sp = p.v * (0.4 + this.rnd() * 0.35);
+        this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.02, K.FRAG, 0.0004 + this.rnd() * 0.0009, MID.rha);
+      }
+      p.f *= 0.55; p.d *= 0.8;
+      this.log("Bullet yawed and broke at the cannelure: fragments radiate sideways");
+    }
+
+    splash(p) {
+      const base = Math.atan2(-p.dy, -p.dx);
+      for (let k = 0; k < 30; k++) { const a = base + (this.rnd() - 0.5) * 2.6; const sp = 150 + this.rnd() * 300; this.addP(p.x - p.dx, p.y - p.dy, Math.cos(a) * sp, Math.sin(a) * sp, 0.01, K.SPARK, 0, 0); }
+      this.log("Lead core splashed on the hard face");
+    }
+
+    incendiary(x, y, k) {
+      const rc = Math.max(2, 0.02 * k / this.cs);
+      for (let n = 0; n < 40; n++) { const a = this.rnd() * 2 * PI, sp = 30 + this.rnd() * 250; this.addP(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 0.05 + this.rnd() * 0.2, K.FIRE, 0, 0); }
+      const r2 = rc * rc;
+      for (let yy = Math.max(0, (y - rc) | 0); yy <= Math.min(H - 1, (y + rc) | 0); yy++) for (let xx = Math.max(0, (x - rc) | 0); xx <= Math.min(W - 1, (x + rc) | 0); xx++) {
+        if ((xx - x) * (xx - x) + (yy - y) * (yy - y) < r2) this.heatCell(yy * W + xx, 230);
+      }
+      this.log("Incendiary flash");
+    }
+
+    // ------------------------------------------------------------------ explosives
+    detonate(x, y, prox, small) {
+      const s = this.s, r = this.sc.round, p = s.p, cs = this.cs;
+      if (p.det && !small) return; if (!small) p.det = 1;
+      p.on = 0;
+      const nuke = r.nuke && !small;
+      const W_ = nuke ? r.nuke * 1e6 * 0.5 : (r.he || 0.1);
+      const fireR = nuke ? 70 * Math.pow(r.nuke, 0.4) : 0.9 * Math.cbrt(W_);
+      this.addBlast(x, y, W_, fireR, nuke);
+      if (!small) this.log(nuke ? `Nuclear detonation: ${B.sig(r.nuke * 1000)} t yield, fireball ${B.fmtLen(fireR)}` : `Detonation: ${B.sig(W_)} kg TNT equivalent`);
+      if (small || nuke) return;
+      // Fragments: Gurney velocity, Mott-like count; mostly a side spray around the shell axis
+      const Mc = Math.max(0.005, r.m - (r.he || 0));
+      const vg = Math.min(2900, 2440 * Math.sqrt((r.he / Mc) / (1 + 0.5 * r.he / Mc)));
+      const avg = Math.max(0.0002, 0.0004 * Math.sqrt(Mc));
+      const n = Math.min(450, Math.max(12, Math.round(Mc / avg)));
+      const base = Math.atan2(p.dy, p.dx);
+      for (let k = 0; k < n; k++) {
+        let a;
+        const u = this.rnd();
+        if (u < 0.15) a = base + this.gauss() * 0.35; else a = base + (this.rnd() < 0.5 ? 1 : -1) * (PI / 2 + this.gauss() * 0.35);
+        const sp = vg * (0.75 + this.rnd() * 0.4);
+        const mg = avg * 1000 * (0.3 + this.rnd() * 1.6);
+        const bud = 0.003 * Math.cbrt(mg) * Math.pow(sp / 1000, 1.4);
+        this.addP(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 0.25, K.FRAG, bud, MID.rha);
+      }
+      if (r.inc) this.incendiary(x, y, 3);
+    }
+
+    addBlast(cx, cy, Wkg, fireR, nuke) {
+      const s = this.s, cs = this.cs, id = s.nextId++;
+      const NR = 720, maxK = Math.ceil(Math.hypot(W, H)) + 2, att = new Float32Array(NR * maxK);
+      let blocked = 0;
+      const near = Math.max(2, 4 / cs);
+      for (let r = 0; r < NR; r++) {
+        const a = r / NR * 2 * PI, ca = Math.cos(a), sa = Math.sin(a);
+        let acc = 0, bl = false;
+        for (let k = 0; k < maxK; k++) {
+          att[r * maxK + k] = Math.exp(-acc / 0.03);
+          const gx = (cx + ca * k) | 0, gy = (cy + sa * k) | 0;
+          if (gx < 0 || gy < 0 || gx >= W || gy >= H) continue;
+          const m = this.mat[gx + gy * W];
+          if (m) { acc += cs * Math.max(TE[m], RHO[m] / 7850 * 0.5) * (this.hp[gx + gy * W] / 255); if (k < near && acc > 0.004) bl = true; }
+        }
+        if (bl) blocked++;
+      }
+      const bf = blocked / NR;
+      this.aux["b" + id] = { att, NR, maxK };
+      const conf = 1 + 2 * bf * bf;
+      s.blasts.push({ id, cx, cy, W: Wkg, R: 0, conf, fireR, nuke: nuke ? 1 : 0, done: 0 });
+      s.flash = 1; s.flashX = cx; s.flashY = cy;
+      if (bf > 0.6) this.log(`Blast is confined (${Math.round(bf * 100)}% enclosed): reflected pressure x${conf.toFixed(1)}`);
+      const fr = fireR / cs;
+      for (let k = 0; k < Math.min(160, 20 + fr * 4); k++) { const a = this.rnd() * 2 * PI, sp = (0.3 + this.rnd()) * fireR * 40; this.addP(cx, cy, Math.cos(a) * sp, Math.sin(a) * sp, 0.01 + this.rnd() * 0.03, K.FIRE, 0, 0); }
+    }
+
+    stepBlast(b, dt) {
+      const cs = this.cs, W3 = Math.cbrt(b.W);
+      const pR = B.kinney(Math.max(b.R, cs * 0.5) / W3) * b.conf;
+      const U = B.shockSpeed(pR);
+      const R1 = b.R + U * dt;
+      const ax = this.aux["b" + b.id];
+      const r0 = b.R / cs, r1 = R1 / cs, r0s = r0 * r0, r1s = r1 * r1;
+      const ylo = Math.max(0, Math.floor(b.cy - r1)), yhi = Math.min(H - 1, Math.ceil(b.cy + r1));
+      const fr = b.fireR / cs;
+      for (let y = ylo; y <= yhi; y++) {
+        const dy = y + 0.5 - b.cy, dy2 = dy * dy;
+        if (dy2 >= r1s) continue;
+        const wo = Math.sqrt(r1s - dy2), wi = dy2 < r0s ? Math.sqrt(r0s - dy2) : -1;
+        const segs = wi < 0 ? [[b.cx - wo, b.cx + wo]] : [[b.cx - wo, b.cx - wi], [b.cx + wi, b.cx + wo]];
+        for (const [xa, xb] of segs) {
+          for (let x = Math.max(0, Math.floor(xa)); x <= Math.min(W - 1, Math.ceil(xb)); x++) {
+            const dx = x + 0.5 - b.cx, d2 = dx * dx + dy2;
+            if (d2 < r0s || d2 >= r1s) continue;
+            const dist = Math.sqrt(d2);
+            let ri = Math.round(Math.atan2(dy, dx) / (2 * PI) * ax.NR); if (ri < 0) ri += ax.NR; if (ri >= ax.NR) ri = 0;
+            const kk = Math.min(ax.maxK - 1, Math.round(dist));
+            const att = ax.att[ri * ax.maxK + kk];
+            const pe = B.kinney(Math.max(dist * cs, cs * 0.5) / W3) * b.conf * att;
+            this.blastCell(y * W + x, pe, dx / (dist || 1), dy / (dist || 1), dist < fr * (b.nuke ? 0.35 : 0.0) ? 2 : dist < fr ? 1 : 0, att);
+          }
+        }
+      }
+      b.R = R1;
+      if (pR < 3000 || R1 / cs > Math.hypot(W, H)) b.done = 1;
+    }
+
+    blastCell(i, p, ux, uy, fire, att) {
+      const m = this.mat[i];
+      if (fire && att > 0.2) { this.heatCell(i, fire === 2 ? 255 : 235); if (fire === 2 && m) { this.removeCell(i, F_MELT); return; } }
+      if (!m) return;
+      const str = BL[m] * (0.2 + 0.8 * this.hp[i] / 255);
+      if (SOFT[m] && this.tag[i] && p > 1e5) { if (!(this.flag[i] & F_BRUISE)) { this.flag[i] |= F_BRUISE; this.hitTag(i, 3); } }
+      if (p > str) {
+        this.removeCell(i, F_BLAST);
+        if (this.rnd() < 0.2 && this.np < PMAX - 300) {
+          const sp = Math.min(900, Math.sqrt(p / Math.max(RHO[m], 1)) * 3) * (0.4 + this.rnd());
+          this.addP((i % W) + 0.5, ((i / W) | 0) + 0.5, ux * sp + this.gauss() * sp * 0.2, uy * sp + this.gauss() * sp * 0.2, 0.08 + this.rnd() * 0.2, K.DEBRIS, 0, m);
+        }
+      } else if (p > str * 0.3) {
+        this.flag[i] |= F_CRACK; const d = (p / str * 120) | 0; this.hp[i] = Math.max(1, this.hp[i] - d);
+      }
+    }
+
+    hesh(p, i) {
+      const s = this.s, r = this.sc.round, cs = this.cs, n = this.nrm;
+      // thickness of the first hard layer
+      let T = 0, tm = 0;
+      for (let k = 0; k < this.layers.length; k++) { const m = MID[this.layers[k][0]]; if (m && HARD[m]) { T = this.layers[k][1]; tm = m; break; } }
+      this.detonate(p.x - n[0] * 1, p.y - n[1] * 1, false, true);
+      p.on = 0;
+      const trha = T * TE[tm];
+      if (tm && trha <= 1.3 * r.d) {
+        const bx = this.P[0] + n[0] * T / cs, by = this.P[1] + n[1] * T / cs;
+        const lat = 0.75 * r.d / cs, dep = Math.max(1, 0.3 * T / cs);
+        let cnt = 0;
+        for (let yy = Math.max(0, (by - lat - dep) | 0); yy <= Math.min(H - 1, (by + lat + dep) | 0); yy++) for (let xx = Math.max(0, (bx - lat - dep) | 0); xx <= Math.min(W - 1, (bx + lat + dep) | 0); xx++) {
+          const rx = xx + 0.5 - bx, ry = yy + 0.5 - by;
+          const dd = rx * n[0] + ry * n[1], ll = rx * this.lv[0] + ry * this.lv[1];
+          if (dd > 0 || dd < -dep || Math.abs(ll) > lat * (1 + dd / dep * 0.3)) continue;
+          const ci = yy * W + xx; if (!this.mat[ci]) continue;
+          this.removeCell(ci, F_SPALL);
+          if (cnt++ < 320) { const a = Math.atan2(n[1], n[0]) + this.gauss() * 0.6, sp = 120 + this.rnd() * 160; this.addP(xx + 0.5, yy + 0.5, Math.cos(a) * sp, Math.sin(a) * sp, 0.2, K.SPALL, 0.004, tm); }
+        }
+        this.log(`HESH: shock wave knocked a ${B.fmtLen(1.5 * r.d)} scab off the inside face`);
+      } else this.log(`HESH: plate is too thick (${B.fmtLen(trha)} RHA) for a scab; the outside is scorched`);
+    }
+
+    tandemPrecursor(p) {
+      const cs = this.cs;
+      for (let k = 0; k < 0.5 / cs; k++) {
+        const gx = (p.x + p.dx * k) | 0, gy = (p.y + p.dy * k) | 0;
+        if (gx < 0 || gy < 0 || gx >= W || gy >= H) break;
+        if (ERA[this.mat[gy * W + gx]]) { this.eraBlast(gx, gy, null); this.log("Tandem precursor set off the reactive armour early"); this.s.eraGone = 1; break; }
+      }
+    }
+
+    eraBlast(gx, gy, p) {
+      const s = this.s, cs = this.cs, R = Math.max(3, 0.16 / cs), n = this.nrm;
+      let cnt = 0;
+      for (let y = Math.max(0, (gy - R) | 0); y <= Math.min(H - 1, (gy + R) | 0); y++) for (let x = Math.max(0, (gx - R) | 0); x <= Math.min(W - 1, (gx + R) | 0); x++) {
+        const i = y * W + x, m = this.mat[i];
+        if (!m) continue;
+        const near = (x - gx) * (x - gx) + (y - gy) * (y - gy) < R * R;
+        if (!near) continue;
+        if (ERA[m]) { this.removeCell(i, F_BLAST); this.heatCell(i, 220); cnt++; }
+        else if (MAT[m].metal) {
+          // flyer plates: depth decides which way they fly
+          const dd = (x + 0.5 - this.P[0]) * n[0] + (y + 0.5 - this.P[1]) * n[1];
+          if (dd < 0.03 / cs) { this.removeCell(i, F_BLAST); if (this.rnd() < 0.35) { const sgn = dd < 0.012 / cs ? -1 : 1; const sp = 300 + this.rnd() * 200; this.addP(x + 0.5, y + 0.5, n[0] * sp * sgn + this.gauss() * 60, n[1] * sp * sgn + this.gauss() * 60, 0.05, K.ERA, 0.002, m); } }
+        }
+      }
+      if (!cnt) return;
+      this.addBlast(gx, gy, 0.3, 0.06, false);
+      if (p) {
+        if (p.cls === "jet") { p.f *= 0.25; this.log("Reactive armour detonated: flyer plates sliced the jet (about 75% lost)"); }
+        else if (p.cls === "rod") { p.f *= 0.7; this.log("Reactive armour detonated: plates shoved the dart sideways (about 30% lost)"); }
+        else { p.f *= 0.85; this.log("Reactive armour detonated"); }
+      }
+    }
+
+    formJet(x, y) {
+      const s = this.s, r = this.sc.round;
+      s.jet = { on: 1, x, y, x0: x, y0: y, dx: this.dir[0], dy: this.dir[1], v: 8000, f: 1, cls: "jet", d: 0.25 * r.d, inHard: 0, hardLen: 0, hardMat: 0, depth: 0, trail: [] };
+      s.jetP0 = (r.jet || 300) / 1000;
+      s.flash = 1; s.flashX = x; s.flashY = y;
+    }
+
+    stepJet(dt) {
+      const s = this.s, j = s.jet, cs = this.cs;
+      const ds = j.v * dt / cs;
+      j.x += j.dx * ds; j.y += j.dy * ds;
+      if (j.x < -10 || j.y < -10 || j.x > W + 10 || j.y > H + 10) { j.on = 0; this.log(`Jet left the frame with ${Math.round(j.f * 100)}% of its penetration left`); return; }
+      const gx = j.x | 0, gy = j.y | 0;
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return;
+      const i = gy * W + gx, live = this.mat[i];
+      const m = live || ((this.flag[i] & F_PATH) ? this.orig[i] : 0);
+      if (m) {
+        if (ERA[live] && !s.eraGone) this.eraBlast(gx, gy, j);
+        if (HARD[m] && !j.inHard) { j.inHard = 1; j.hardMat = m; j.hardLen = 0; }
+        const cost = ds * cs * TJ[m] * (live ? this.hp[i] / 255 : 1) / s.jetP0;
+        j.f -= cost; j.depth += ds * cs;
+        if (HARD[m]) j.hardLen += ds * cs;
+        this.carve(j.x, j.y, Math.max(0.6, j.d / 2 / cs), F_PATH, null, m);
+        this.heatCell(i, 255);
+      } else if (j.inHard) {
+        j.inHard = 0;
+        if (j.f > 0.02) {
+          const n = Math.round(30 + 80 * j.f), base = Math.atan2(j.dy, j.dx);
+          for (let k = 0; k < n; k++) { const a = base + this.gauss() * 0.3, sp = j.v * (0.3 + 0.5 * this.rnd()); this.addP(j.x, j.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.05, K.JET, 0.004 + 0.01 * j.f, MID.rha); }
+          this.log(`Jet perforated ${MAT[j.hardMat].name}: behind-armour debris and molten metal`);
+        }
+      }
+      j.v = 8000 * (0.3 + 0.7 * Math.max(0, j.f));
+      if (j.f <= 0) { j.on = 0; this.log(`Jet spent after ${B.fmtLen(j.depth)}`); }
+    }
+
+    // ------------------------------------------------------------------ particles
+    stepParticles(dt) {
+      const cs = this.cs, g = this.sc.planet ? this.sc.planet.GM / (this.sc.planet.R * this.sc.planet.R) : 9.81;
+      const { px, py, vx, vy, life, kind, bud, pm, mat } = this;
+      let fast = 0;
+      let i = 0;
+      while (i < this.np) {
+        const k = kind[i];
+        life[i] -= dt;
+        let dead = life[i] <= 0;
+        if (!dead) {
+          if (k === K.DEBRIS || k === K.EJECTA || k === K.SMOKE || k === K.FIRE) {
+            if (k === K.SMOKE) { vy[i] -= 4 * dt; vx[i] *= 0.995; } else if (k === K.FIRE) { vy[i] -= 6 * dt; vx[i] *= Math.pow(0.02, dt); vy[i] *= Math.pow(0.02, dt); } else vy[i] += g * dt;
+          }
+          const nx = px[i] + vx[i] * dt / cs, ny = py[i] + vy[i] * dt / cs;
+          const gx = nx | 0, gy = ny | 0;
+          if (nx < -30 || ny < -60 || nx > W + 30 || ny > H + 30) dead = true;
+          else if (gx >= 0 && gy >= 0 && gx < W && gy < H) {
+            const ci = gy * W + gx, m = mat[ci];
+            if (m) {
+              if (PEN_KIND[k]) {
+                const before = bud[i];
+                const te = k === K.PELLET ? this.teFor(m, this.sc.round.cls, Math.hypot(vx[i], vy[i])) : k === K.JET ? TJ[m] : TE[m];
+                bud[i] -= cs * te * (this.hp[ci] / 255);
+                if (bud[i] > 0) {
+                  this.removeCell(ci, F_SPALL);
+                  const sc = Math.sqrt(bud[i] / before); vx[i] *= sc; vy[i] *= sc;
+                  if (k === K.JET || k === K.FRAG || (k === K.SPALL && HARD[pm[i]])) this.heatCell(ci, k === K.JET ? 255 : 120);
+                  if (SOFT[m] && this.tag[ci]) this.hitTag(ci, 3);
+                  if (k === K.PELLET && this.sc.round.inc) this.heatCell(ci, 255);
+                } else {
+                  this.flag[ci] |= F_CRACK; if (SOFT[m] && this.tag[ci]) { this.hitTag(ci, 3); this.flag[ci] |= F_BRUISE; }
+                  if (k === K.JET || k === K.PELLET && this.sc.round.inc) this.heatCell(ci, 255);
+                  dead = true;
+                }
+              } else if (k === K.EJECTA) {
+                const bi = ((py[i] | 0) * W + (px[i] | 0));
+                if (bi >= 0 && bi < N && !mat[bi] && pm[i]) { mat[bi] = MID.rubble; this.hp[bi] = 200; this.flag[bi] = 0; }
+                dead = true;
+              } else if (k === K.FIRE) {
+                this.heatCell(ci, 200); dead = true;
+              } else if (k === K.SPARK || k === K.PLASMA) { dead = true; }
+              else { vx[i] *= -0.2; vy[i] *= -0.2; if (Math.abs(vx[i]) + Math.abs(vy[i]) < 5) dead = true; }
+            }
+            if (!dead) { px[i] = nx; py[i] = ny; }
+          } else { px[i] = nx; py[i] = ny; }
+        }
+        if (dead) {
+          const j = --this.np;
+          if (i !== j) { px[i] = px[j]; py[i] = py[j]; vx[i] = vx[j]; vy[i] = vy[j]; life[i] = life[j]; kind[i] = kind[j]; bud[i] = bud[j]; pm[i] = pm[j]; }
+          continue;
+        }
+        if (k !== K.SMOKE && k !== K.FIRE && k !== K.SPARK && (Math.abs(vx[i]) > 30 || Math.abs(vy[i]) > 30)) fast = 1;
+        i++;
+      }
+      return fast;
+    }
+
+    // ------------------------------------------------------------------ craters
+    startCrater(p) {
+      const s = this.s, c = this.crater0, cs = this.cs;
+      s.crater = { cx: p.x, cy: p.y, depth: c.depth, rad: c.rad, T: c.T, t: 0, done: 0, last: 0 };
+      p.on = 0;
+      for (let k = 0; k < 120; k++) { const a = Math.atan2(-this.dir[1], -this.dir[0]) + this.gauss() * 1.2, sp = Math.min(this.sc.v, 3e4) * (0.05 + this.rnd() * 0.2); this.addP(p.x, p.y, Math.cos(a) * sp, Math.sin(a) * sp, c.T * (0.3 + this.rnd()), K.PLASMA, 0, 0); }
+      this.log(`Hypervelocity impact: the projectile vaporises; crater ${B.fmtLen(2 * c.rad)} wide, ${B.fmtLen(c.depth)} deep`);
+      const fin = this.layerEnd[this.layerEnd.length - 1];
+      if (this.sc.target.kind !== "area" && c.depth >= fin * 0.999) {
+        s.crater.perf = 1;
+        for (let k = 0; k < 260; k++) { const a = Math.atan2(this.dir[1], this.dir[0]) + this.gauss() * 0.6, sp = Math.min(this.sc.v, 2e4) * (0.2 + 0.5 * this.rnd()); this.addP(p.x + this.dir[0] * c.depth / cs, p.y + this.dir[1] * c.depth / cs, Math.cos(a) * sp, Math.sin(a) * sp, 0.05, K.SPALL, 0.01, MID.rha); }
+        this.log("Perforated: a cloud of molten and vaporised debris sprays through");
+      }
+    }
+
+    stepCrater(dt) {
+      const s = this.s, c = s.crater, cs = this.cs, n = this.nrm, lv = this.lv;
+      c.t += dt;
+      const fr = Math.min(1, c.t / c.T), sgr = Math.pow(fr, 0.45);
+      if (sgr - c.last < 0.01 && fr < 1) return;
+      c.last = sgr;
+      const cd = Math.max(c.depth * sgr, cs * 0.6) / cs, cl = Math.max(c.rad * sgr, cs * 0.6) / cs;
+      const R = Math.max(cd, cl);
+      const g = this.sc.planet.GM / (this.sc.planet.R * this.sc.planet.R);
+      const vej = Math.min(Math.sqrt(g * c.rad) * 1.2 + c.rad / c.T * 0.3, Math.min(this.sc.v * 0.3, 4000));
+      const area = this.sc.target.kind === "area";
+      for (let y = Math.max(0, (c.cy - R - 1) | 0); y <= Math.min(H - 1, (c.cy + R + 1) | 0); y++) {
+        for (let x = Math.max(0, (c.cx - R - 1) | 0); x <= Math.min(W - 1, (c.cx + R + 1) | 0); x++) {
+          const rx = x + 0.5 - c.cx, ry = y + 0.5 - c.cy;
+          const dd = rx * n[0] + ry * n[1], ll = rx * lv[0] + ry * lv[1];
+          if (dd < -1.5) continue;
+          const q = (ll / cl) * (ll / cl) + (dd / cd) * (dd / cd);
+          const i = y * W + x;
+          if (q < 1) {
+            const m = this.mat[i];
+            if (!m) continue;
+            this.removeCell(i, q < 0.35 ? F_MELT : F_BLAST);
+            if (this.rnd() < (area ? 0.08 : 0.04) && this.np < PMAX - 200) {
+              const side = ll >= 0 ? 1 : -1, xr = Math.max(0.2, Math.abs(ll) / Math.max(cl, 1));
+              const sp = vej * Math.min(3, Math.pow(xr, -1.2)) * (0.6 + this.rnd() * 0.6);
+              const ex = -n[0] * 0.75 + lv[0] * side * 0.66, ey = -n[1] * 0.75 + lv[1] * side * 0.66;
+              this.addP(x + 0.5, y + 0.5, ex * sp, ey * sp, area ? 30 : 0.05, area ? K.EJECTA : K.DEBRIS, 0, m);
+            }
+          } else if (fr >= 1 && q < 2.1) {
+            if (this.mat[i]) { this.flag[i] |= F_CRACK; if (q < 1.25) this.heatCell(i, 255 - ((q - 1) * 400) | 0); }
+          }
+        }
+      }
+      if (fr >= 1) { c.done = 1; this.log("Crater finished growing"); }
+    }
+
+    // ------------------------------------------------------------------ airburst / far blast (plane wave)
+    startWave(sc) {
+      const s = this.s, fx = sc.fx, cs = this.cs;
+      const p = fx ? fx.pAt : 0, flu = fx ? fx.fluence : 0;
+      // the wave comes from the burst point, high and upstream
+      const a = Math.atan2(Math.max(fx ? fx.hb : 1000, 1), Math.max(fx ? fx.dist : 1, 1));
+      const ux = Math.cos(a), uy = Math.sin(a);
+      s.wave = { p, flu, ux, uy, pos: 0, done: 0, fire: fx && fx.inFire ? 1 : 0, U: B.shockSpeed(p) };
+      const att = new Float32Array(N);
+      // march parallel rays along u from the side the wave enters
+      const L = Math.hypot(W, H);
+      const ox = ux > 0 ? 0 : W, oy = uy > 0 ? 0 : H;
+      for (let t = -L; t < L; t += 0.7) {
+        let sx = ox - uy * t, sy = oy + ux * t, acc = 0;
+        for (let k = 0; k < L * 1.5; k++) {
+          const gx = sx | 0, gy = sy | 0;
+          if (gx >= 0 && gy >= 0 && gx < W && gy < H) {
+            const i = gy * W + gx;
+            if (att[i] === 0) att[i] = Math.exp(-acc / 0.05) + 1e-6;
+            const m = this.mat[i];
+            if (m) acc += cs * Math.max(TE[m], RHO[m] / 7850 * 0.5);
+          }
+          sx += ux; sy += uy;
+        }
+      }
+      // bucket cells by their distance along the wave direction (counting sort)
+      const nb = Math.ceil(L) + 2, cnt = new Int32Array(nb + 1), key = new Int32Array(N);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const pr = (ux > 0 ? x : x - W) * ux + (uy > 0 ? y : y - H) * uy;
+        const k = Math.max(0, Math.min(nb - 1, pr | 0)); key[y * W + x] = k; cnt[k + 1]++;
+      }
+      for (let k = 0; k < nb; k++) cnt[k + 1] += cnt[k];
+      const order = new Int32Array(N), fill = cnt.slice();
+      for (let i = 0; i < N; i++) order[fill[key[i]]++] = i;
+      this.aux.wave = att; this.aux.waveOrder = order; this.aux.waveStart = cnt; this.aux.waveNb = nb;
+      this.log(fx ? `Blast arrives from the burst: ${B.fmtP(p)} overpressure, ${B.sig(flu / 4.184e4)} cal/cm² of heat` : "Blast arrives");
+      if (fx && fx.inFire) this.log("Inside the fireball: exposed surfaces vaporise");
+    }
+
+    stepWave(dt) {
+      const s = this.s, w = s.wave, cs = this.cs, att = this.aux.wave;
+      const order = this.aux.waveOrder, start = this.aux.waveStart, nb = this.aux.waveNb;
+      const p0 = Math.max(0, w.pos), p1 = w.pos + Math.max(1, w.U * dt / cs);
+      const thermal = w.flu;
+      for (let k = Math.floor(p0); k < Math.min(nb, Math.floor(p1)); k++) {
+        for (let q = start[k]; q < start[k + 1]; q++) {
+          const i = order[q], m = this.mat[i];
+          if (!m) continue;
+          const a = att[i] || 0;
+          if (w.fire && a > 0.5) { this.removeCell(i, F_MELT); this.heatCell(i, 255); continue; }
+          if (a > 0.9 && thermal > 1e5) { this.heatCell(i, Math.min(255, (thermal / 4e3) | 0)); if (SOFT[m] && this.tag[i] && thermal > 3e5) this.hitTag(i, 3); }
+          this.blastCell(i, w.p * a, w.ux, w.uy, 0, a);
+        }
+      }
+      w.pos = p1;
+      if (p1 >= nb) w.done = 1;
+    }
+
+    // ------------------------------------------------------------------ fire
+    stepFire() {
+      const s = this.s, b = s.box;
+      if (b[2] < 0) { s.burning = 0; return; }
+      const { heat, mat, flag, hp } = this;
+      let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, burning = 0;
+      const x0 = Math.max(0, b[0] - 1), x1 = Math.min(W - 1, b[2] + 1), y0 = Math.max(0, b[1] - 1), y1 = Math.min(H - 1, b[3] + 1);
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const i = y * W + x, h = heat[i];
+          if (!h) continue;
+          const m = mat[i];
+          if (flag[i] & F_BURN) {
+            if (!m) { flag[i] &= ~F_BURN; heat[i] = 120; }
+            else {
+              burning++;
+              heat[i] = 190 + ((this.rnd() * 60) | 0);
+              const br = BURNRATE[m];
+              if (hp[i] <= br) { hp[i] = 0; mat[i] = 0; flag[i] = (flag[i] | F_CHAR) & ~F_BURN; heat[i] = 140; }
+              else hp[i] -= this.rnd() < 0.7 ? br : 0;
+              // spread
+              if (x > 0 && heat[i - 1] < 200) heat[i - 1] += 14;
+              if (x < W - 1 && heat[i + 1] < 200) heat[i + 1] += 14;
+              if (y > 0 && heat[i - W] < 200) heat[i - W] += 22;
+              if (y < H - 1 && heat[i + W] < 200) heat[i + W] += 8;
+              if (this.rnd() < 0.015 && this.np < PMAX - 100) this.addP(x + 0.5, y - 0.5, this.gauss() * 2, -6 - this.rnd() * 6, 0.6 + this.rnd(), this.rnd() < 0.5 ? K.FIRE : K.SMOKE, 0, 0);
+              if (AMMO[m]) this.ammoHeat(i);
+            }
+          } else if (m && IGN[m] && h >= IGN[m]) {
+            flag[i] |= F_BURN; this.hitTag(i, 2);
+            if (!s.fireLogged) { s.fireLogged = 1; this.log(`Fire: ${MAT[m].name} ignited`); }
+          } else {
+            heat[i] = h - Math.max(1, h >> 5);
+            if (!m && heat[i] < 2) heat[i] = 0;
+          }
+          if (heat[i]) { if (x < nx0) nx0 = x; if (y < ny0) ny0 = y; if (x > nx1) nx1 = x; if (y > ny1) ny1 = y; }
+        }
+      }
+      b[0] = nx0; b[1] = ny0; b[2] = nx1; b[3] = ny1;
+      s.burning = burning;
+    }
+
+    ammoHeat(i) {
+      const s = this.s, t = this.tag[i];
+      if (!t) return;
+      const info = this.tags[t - 1];
+      if (!info.ammoW) return;
+      if (!s.cook[t]) { s.cook[t] = { at: s.t + 0.3 + this.rnd() * 1.2, done: 0 }; this.log(`${info.name} is burning: cook-off imminent`); }
+    }
+
+    cookOff(t) {
+      const info = this.tags[t - 1];
+      // centre of the ammo object
+      let sx = 0, sy = 0, n = 0;
+      for (let i = 0; i < N; i++) if (this.tag[i] === t) { sx += i % W; sy += (i / W) | 0; n++; }
+      if (!n) return;
+      const W_ = info.ammoW * (info.vent ? 0.6 : 1);
+      this.addBlast(sx / n, sy / n, W_, 0.9 * Math.cbrt(W_), false);
+      for (let i = 0; i < N; i++) if (this.tag[i] === t && this.mat[i]) { this.removeCell(i, F_BLAST); this.heatCell(i, 255); }
+      this.log(info.vent ? `${info.name} exploded; blow-out panels vent it upward, the blast door shields the crew` : `${info.name} detonated: catastrophic kill`);
+      this.s.cookedOff = (this.s.cookedOff || 0) + 1;
+    }
+
+    // ------------------------------------------------------------------ snapshots
+    snapshot() {
+      const s = this.s, n = this.np;
+      const snap = {
+        frame: s.frame, s: JSON.stringify(s),
+        mat: this.mat.slice(), hp: this.hp.slice(), heat: this.heat.slice(), flag: this.flag.slice(), np: n,
+        P: [this.px.slice(0, n), this.py.slice(0, n), this.vx.slice(0, n), this.vy.slice(0, n), this.life.slice(0, n), this.bud.slice(0, n), this.kind.slice(0, n), this.pm.slice(0, n)],
+      };
+      this.snaps.push(snap);
+      if (this.snaps.length > 70) { this.snaps = this.snaps.filter((x, k) => k % 2 === 0 || k === this.snaps.length - 1); this.snapEvery *= 2; }
+    }
+    restore(snap) {
+      this.s = JSON.parse(snap.s);
+      this.mat.set(snap.mat); this.hp.set(snap.hp); this.heat.set(snap.heat); this.flag.set(snap.flag);
+      const n = snap.np; this.np = n;
+      const A = [this.px, this.py, this.vx, this.vy, this.life, this.bud, this.kind, this.pm];
+      for (let k = 0; k < 8; k++) A[k].set(snap.P[k]);
+    }
+    // Rewind or fast-forward to a frame number (re-simulating from the nearest snapshot)
+    seek(frame, speed) {
+      if (frame < 0) frame = 0;
+      let best = this.snaps[0];
+      for (const sn of this.snaps) if (sn.frame <= frame && sn.frame >= best.frame) best = sn;
+      if (frame < this.s.frame || best.frame > this.s.frame) {
+        const keep = this.snaps;
+        this.restore(best);
+        this.snaps = keep;
+      }
+      const saveSnap = this.snapshot; this.snapshot = () => {};
+      let guard = 0;
+      while (this.s.frame < frame && !this.s.done && guard++ < 5000) this.frame(speed);
+      this.snapshot = saveSnap;
+    }
+    maxFrame() { return Math.max(this.s.frame, ...this.snaps.map((x) => x.frame)); }
+
+    // Summary for the HUD
+    summary() {
+      const s = this.s;
+      return {
+        tags: this.tags.map((t, k) => ({ name: t.name, cells: t.cells, hit: s.tags[k].hit, burned: s.tags[k].burned, inj: s.tags[k].inj, ammoW: t.ammoW })),
+        events: s.events, cooked: s.cookedOff || 0,
+      };
+    }
+  }
+  B.Impact = Impact;
+  B.FLAGS = { F_PATH, F_CHAR, F_SPALL, F_CRACK, F_BURN, F_BRUISE, F_MELT, F_BLAST };
+  B.LUT = { TE, HARD, SOFT, RHO };
+})(window.BAL);

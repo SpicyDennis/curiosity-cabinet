@@ -114,6 +114,7 @@ the simulation's own constants: feed and kill rates, the three flocking rules, g
 - **Three Doors** (`pages/montyhall.html`) — the Monty Hall problem with 3 or 100 doors and a 2,000-game simulation chart.
 - **Do Not Press** (`pages/donotpress.html`) — a big red button; every press breaks the page a little more, with sound, until the end.
 - **Slingshot** (`pages/slingshot.html`) — gravity-assist game: pull back to launch a probe past planets (and a moving moon) into the portal, six levels.
+- **Ballistics Range** (`pages/ballistics.html`, code in `pages/ballistics/`) — exterior ballistics (drag tables, standard atmosphere, curved Earth, wind, Coriolis, spin drift, relativistic speeds, ablation) for guns from air rifles to artillery, orbital rods and asteroids; then a terminal-ballistics grid against armour, vehicles and bunkers with slow motion, frame stepping, x-ray and thermal views, and an aftermath map up to planet-scale destruction.
 - **Orbit Sequencer** (`pages/orbits.html`) — generative music: beads on spinning rings play when they cross the top line; drift makes the rings phase apart.
 - **Strange Attractors** (`pages/attractors.html`) — de Jong attractors rendered from tens of millions of points; presets, random, palettes, drag to bend, save as PNG.
 - **The Birthday Room** (`pages/birthday.html`) — the birthday paradox on a 365-day ring, with the probability curve and a 10,000-room simulation.

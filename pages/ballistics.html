@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ballistics Range · Curiosity Cabinet</title>
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/pages.js"></script>
+  <script src="../assets/site.js"></script>
+  <!-- Code for this page lives in pages/ballistics/ and shares only window.BAL. -->
+  <script src="ballistics/data.js"></script>
+  <script src="ballistics/physics.js"></script>
+  <script src="ballistics/impact.js"></script>
+  <script src="ballistics/render.js"></script>
+  <style>
+    body { --accent: #ff8a3d; background: #05070b; }
+    .bx-app { display: grid; grid-template-columns: minmax(0, 1fr) 350px; height: calc(100vh - 49px); min-height: 600px; }
+    .bx-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .bx-tabs { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #080a11; flex: none; flex-wrap: wrap; }
+    .bx-tabs h1 { font-size: 17px; margin: 0 14px 0 4px; font-weight: 600; letter-spacing: .01em; }
+    .bx-tabs h1 small { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+    .bx-tabs button, .bx-btn, .bx-seg button, .bx-tr button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+    }
+    .bx-tabs button:hover, .bx-btn:hover, .bx-seg button:hover, .bx-tr button:hover { border-color: var(--muted); }
+    .bx-tabs button.on, .bx-seg button.on, .bx-tr button.on { border-color: var(--accent); color: var(--accent); background: rgba(255, 138, 61, .1); }
+    .bx-tabs .sp { flex: 1; }
+    .bx-tabs kbd { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-left: 4px; }
+    #bx-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    #bx-cv { position: absolute; inset: 0; display: block; touch-action: none; cursor: crosshair; }
+    #bx-hud { position: absolute; left: 12px; top: 10px; width: 270px; max-height: calc(100% - 20px); overflow: auto; padding: 8px 12px 10px; font-size: 12.5px;
+      background: rgba(10, 13, 20, .78); backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: 10px; pointer-events: auto; }
+    #bx-hud h3 { margin: 6px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); }
+    #bx-hud dl, .bx-card dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0; }
+    #bx-hud dt, .bx-card dt { color: var(--muted); }
+    #bx-hud dd, .bx-card dd { margin: 0; font-family: var(--mono); font-size: 12px; text-align: right; }
+    #bx-hud p { margin: 6px 0; color: #c4cad8; }
+    .bx-tags, .bx-rings, .bx-glob { list-style: none; margin: 4px 0 0; padding: 0; }
+    .bx-tags li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; border-bottom: 1px dashed #222838; }
+    .bx-tags li.ok b { color: #6be3a5; } .bx-tags li.warn b { color: #ffcf6b; } .bx-tags li.bad b { color: #ff6b6b; }
+    .bx-rings li { display: flex; gap: 8px; padding: 3px 0; align-items: flex-start; }
+    .bx-rings i { width: 10px; height: 10px; border-radius: 50%; flex: none; margin-top: 4px; }
+    .bx-rings small { color: var(--muted); }
+    .bx-glob li { padding: 3px 0 3px 10px; border-left: 2px solid #ff6b6b; margin-bottom: 4px; color: #ffd0d0; }
+    #bx-cam { position: absolute; right: 12px; top: 10px; width: 240px; height: 120px; border: 1px solid var(--line); border-radius: 10px; }
+    #bx-log { position: absolute; right: 12px; top: 10px; width: 330px; max-height: 46%; overflow: auto; font-size: 12px; padding: 6px 10px;
+      background: rgba(10, 13, 20, .72); border: 1px solid var(--line); border-radius: 10px; }
+    #bx-log div { padding: 2px 0; color: #d6daea; }
+    #bx-log span { font-family: var(--mono); color: var(--accent); font-size: 11px; margin-right: 4px; }
+    #bx-tip { position: absolute; display: none; pointer-events: none; font-size: 12px; padding: 5px 8px; background: rgba(8, 10, 16, .92); border: 1px solid var(--line); border-radius: 7px; z-index: 4; }
+    #bx-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; color: var(--muted); font-size: 15px; text-align: center; }
+    .bx-stagebtns { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 6px; }
+    #bx-chart { height: 112px; width: 100%; display: block; border-top: 1px solid var(--line); flex: none; }
+    .bx-tr { display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--line); background: #080a11; flex: none; flex-wrap: wrap; }
+    .bx-tr button { padding: 4px 9px; min-width: 34px; }
+    .bx-tr input[type=range] { accent-color: var(--accent); }
+    #bx-scrub { flex: 1; min-width: 120px; }
+    #bx-speed { width: 110px; }
+    .bx-mono { font-family: var(--mono); font-size: 12px; color: #cfd5e6; min-width: 64px; }
+    #bx-modes { display: flex; align-items: center; gap: 8px; }
+    #bx-modes .bx-tog { margin: 0; }
+    .bx-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+    .bx-seg button { padding: 4px 9px; font-size: 12.5px; }
+    /* panel */
+    .bx-panel { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 12px 14px 30px; }
+    .bx-firebox { display: flex; gap: 6px; }
+    .bx-fire { flex: 1; background: linear-gradient(180deg, #ff9b52, #e0601c); color: #1a0d04; font-weight: 800; letter-spacing: .12em; border: 0; border-radius: 10px; padding: 10px; font-size: 15px; cursor: pointer; }
+    .bx-fire:hover { filter: brightness(1.1); }
+    .bx-fire small { font-weight: 500; letter-spacing: 0; opacity: .6; font-size: 11px; }
+    .bx-status { font-size: 12.5px; margin: 8px 0 4px; min-height: 34px; color: #d6daea; }
+    .bx-status .dim, .dim { color: var(--muted); }
+    .bx-status .small { font-size: 11px; }
+    .bx-warn { color: #ffcf6b; }
+    .bx-sec { border-top: 1px solid var(--line); padding: 6px 0 4px; }
+    .bx-sec summary { cursor: pointer; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 6px 0; user-select: none; }
+    .bx-sec[open] summary { color: var(--text); }
+    .bx-row { margin: 8px 0; }
+    .bx-lab { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: #c4cad8; margin-bottom: 3px; }
+    .bx-val { font-family: var(--mono); font-size: 12px; color: #e8ebf2; text-align: right; }
+    .bx-val.edit { cursor: text; border-bottom: 1px dotted var(--muted); }
+    .bx-panel input[type=range] { width: 100%; accent-color: var(--accent); }
+    .bx-sel { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
+    .bx-tog { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; margin: 8px 0; color: #d6daea; }
+    .bx-tog input { accent-color: var(--accent); }
+    .bx-card { background: #0e111a; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; margin-top: 8px; }
+    .bx-card.small { font-size: 12px; color: #c4cad8; }
+    .bx-card .bx-info { color: #c4cad8; margin: 3px 0 6px; }
+    .bx-layers { display: block; color: var(--muted); margin-top: 4px; font-family: var(--mono); font-size: 11px; }
+    .bx-btn.small { font-size: 12px; padding: 4px 8px; margin-top: 4px; }
+    .bx-help { font-size: 12px; color: var(--muted); margin-top: 14px; line-height: 1.6; }
+    .bx-help kbd { font-family: var(--mono); background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; color: var(--text); }
+    @media (max-width: 900px) {
+      .bx-app { grid-template-columns: 1fr; height: auto; }
+      .bx-main { height: 78vh; min-height: 480px; }
+      .bx-panel { border-left: 0; border-top: 1px solid var(--line); }
+      #bx-hud { width: 210px; font-size: 11.5px; }
+      #bx-cam { width: 160px; height: 84px; }
+      #bx-log { width: 220px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bx-app">
+    <div class="bx-main">
+      <div class="bx-tabs">
+        <h1>Ballistics Range<small>from air guns to planet killers</small></h1>
+        <button type="button" data-tab="flight" class="on">Flight<kbd>1</kbd></button>
+        <button type="button" data-tab="impact">Impact<kbd>2</kbd></button>
+        <button type="button" data-tab="aftermath">Aftermath<kbd>3</kbd></button>
+        <span class="sp"></span>
+        <div id="bx-modes"></div>
+      </div>
+      <div id="bx-stage">
+        <canvas id="bx-cv"></canvas>
+        <div id="bx-hud"></div>
+        <canvas id="bx-cam"></canvas>
+        <div id="bx-log"></div>
+        <div id="bx-tip"></div>
+        <div id="bx-note"></div>
+        <div class="bx-stagebtns">
+          <button type="button" class="bx-btn" id="bx-hudbtn" title="Show or hide the readouts (H)">Readouts</button>
+          <button type="button" class="bx-btn" id="bx-followbtn" title="Keep the round centred">Follow</button>
+          <button type="button" class="bx-btn" id="bx-fit" title="Fit the whole trajectory">Fit</button>
+        </div>
+      </div>
+      <canvas id="bx-chart"></canvas>
+      <div class="bx-tr">
+        <button type="button" id="bx-start" title="Back to the start">⏮</button>
+        <button type="button" id="bx-back" title="One frame back (←)">◀︎|</button>
+        <button type="button" id="bx-play" title="Pause (space)">❚❚</button>
+        <button type="button" id="bx-fwd" title="One frame forward (→)">|▶︎</button>
+        <button type="button" id="bx-end" title="Jump to the end">⏭</button>
+        <input type="range" id="bx-scrub" min="0" max="1000" value="0" title="Scrub through time">
+        <span class="bx-mono" id="bx-time">0 s</span>
+        <span style="font-size:12px;color:var(--muted)">speed</span>
+        <input type="range" id="bx-speed" min="-8" max="8" step="0.5" value="0" title="Playback speed">
+        <span class="bx-mono" id="bx-speedval">×1</span>
+        <button type="button" id="bx-rt" title="Play in real time (no slow motion)">Real time</button>
+      </div>
+    </div>
+    <aside class="bx-panel" id="bx-panel"></aside>
+  </div>
+  <script src="ballistics/app.js"></script>
+  <script>
+    // Shortcut help at the bottom of the panel.
+    document.getElementById("bx-panel").insertAdjacentHTML("beforeend",
+      `<div class="bx-help"><kbd>F</kbd> fire · <kbd>Space</kbd> pause · <kbd>←</kbd><kbd>→</kbd> frame step · <kbd>X</kbd> x-ray · <kbd>T</kbd> thermal · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> views · <kbd>R</kbd> replay · <kbd>H</kbd> readouts.
+      Scroll to zoom the flight view, drag to pan. Click a value to type it. Hover the impact view to inspect a cell.
+      <br><br>Exterior ballistics: RK4 in 3D with G1/G7/sphere drag tables, the US Standard Atmosphere 1976, inverse-square gravity on a curved planet, wind, Coriolis, spin drift, relativistic momentum, ablation and pancake break-up. Terminal ballistics: penetration scaled from published RHA figures (de Marre, Lanz-Odermatt, hydrodynamic limit, Cour-Palais cratering), Kinney-Graham blast, Gurney fragments, Collins et al. impact effects. Figures are approximate.</div>`);
+  </script>
+</body>
+</html>

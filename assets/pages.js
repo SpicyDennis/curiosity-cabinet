@@ -260,6 +260,15 @@ window.PAGES = [
     accent: "#6be3a5",
   },
   {
+    slug: "ballistics",
+    wing: "lab",
+    title: "Ballistics Range",
+    blurb: "From air rifles to relativistic asteroids: fly the round, then watch it hit in slow-motion x-ray.",
+    tags: ["physics", "interactive", "crazy"],
+    added: "2026-12-11",
+    accent: "#ff8a3d",
+  },
+  {
     slug: "orbits",
     wing: "studio",
     title: "Orbit Sequencer",
