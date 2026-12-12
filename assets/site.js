@@ -39,7 +39,7 @@
 
     // Release badge: version.js is rewritten by the release workflow on each deploy.
     const vs = document.createElement("script");
-    vs.src = `${root}assets/version.js`;
+    vs.src = `${root}assets/version.js?t=${Date.now()}`; // never a stale badge
     vs.onload = () => {
       const v = window.SITE_VERSION;
       if (!v) return;
