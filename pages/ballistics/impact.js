@@ -1,7 +1,8 @@
 // Ballistics Range: terminal ballistics on a 2D cross-section grid.
 // Typed-array cells (material, integrity, heat, damage flags), a fixed-size particle pool,
 // penetration budgets, ricochet, spall, fragmentation, HEAT jets, ERA, HESH, blast waves with
-// ray-cast shadowing, hypervelocity craters, fire and ammunition cook-off. Deterministic, so
+// ray-cast shadowing, hypervelocity craters, fire and ammunition cook-off, heat conduction with
+// melting, flowing and re-freezing melt, boiling water and a stopped round cooling. Deterministic, so
 // it can rewind: snapshots every few frames, then re-simulate forward to any frame.
 window.BAL = window.BAL || {};
 (function (B) {
@@ -14,6 +15,34 @@ window.BAL = window.BAL || {};
   const BURNRATE = new Uint8Array(NM);
   MAT.forEach((m, i) => { BURNRATE[i] = !m.flam ? 0 : m.key === "foam" ? 9 : m.key === "ammo" ? 4 : m.key === "fuel" ? 2 : 3; });
   const MID = B.MID;
+  // Heat in the target. Per material: conductivity k (W/m/K), heat capacity cp (J/kg/K), melting point Tm (K),
+  // heat of fusion Lf (J/kg), boiling/vaporising point Tb (K, 0 = burns or chars first), how runny the melt is
+  // (1 = like water or molten metal, 0.03 = glassy lava), and ignition temperature (K, 0 = does not burn).
+  const THERM = {
+    rha: [40, 470, 1700, 2.7e5, 3100, 1], hhs: [35, 470, 1700, 2.7e5, 3100, 1], mild: [50, 470, 1720, 2.7e5, 3100, 1], kc: [40, 470, 1700, 2.7e5, 3100, 1],
+    cast: [50, 460, 1450, 2.7e5, 3100, 1], alu: [120, 900, 910, 4e5, 2740, 1], ti: [7, 520, 1930, 3.6e5, 3560, 1], cer: [30, 880, 2345, 1.07e6, 3250, 0.3],
+    b4c: [30, 950, 2720, 1e6, 3800, 0.3], du: [27, 116, 1405, 3.8e4, 4400, 1], nera: [10, 700, 1700, 2.7e5, 3100, 1], era: [0.3, 1200],
+    kev: [0.04, 1420, 0, 0, 0, 0, 820], uhmw: [0.4, 1900, 410, 2.9e5, 0, 0.15, 620], conc: [1.7, 880, 1550, 4e5, 0, 0.05], rconc: [2, 880, 1550, 4e5, 0, 0.05],
+    brick: [0.7, 840, 1800, 4e5, 0, 0.05], soil: [0.5, 1000, 1500, 4e5, 0, 0.05], sand: [0.3, 830, 1980, 1.4e5, 0, 0.03], rock: [2.8, 790, 1500, 4e5, 3200, 0.05],
+    wood: [0.12, 1700, 0, 0, 0, 0, 570], glass: [1, 840, 1700, 1.4e5, 0, 0.03], gel: [0.5, 4000], tissue: [0.5, 3500], bone: [0.4, 1300], lung: [0.2, 3500],
+    water: [0.6, 4186, 0, 0, 373, 1], fuel: [0.15, 2000, 0, 0, 0, 1, 520], ammo: [0.3, 1500, 0, 0, 0, 0, 450], engine: [30, 500, 1650, 2.7e5, 3100, 1],
+    elec: [1, 900, 0, 0, 0, 0, 650], foam: [0.04, 1400, 0, 0, 0, 0, 520], plastic: [0.2, 1500, 450, 2e5, 0, 0.15, 700], rubble: [0.5, 850, 1500, 4e5, 0, 0.05],
+    ice: [2.2, 2100, 273, 3.34e5, 0, 1],
+  };
+  const KC = new Float32Array(NM), CV = new Float32Array(NM), TM = new Float32Array(NM), CPL = new Float32Array(NM), TB = new Float32Array(NM), FLOW = new Float32Array(NM), IGNT = new Float32Array(NM), LIQ = new Uint8Array(NM);
+  MAT.forEach((m, i) => {
+    const t = THERM[m.key] || [1, 1000];
+    KC[i] = t[0]; CV[i] = Math.max(m.rho, 1) * t[1]; TM[i] = t[2] || 0; CPL[i] = t[3] ? t[1] / t[3] : 0; TB[i] = t[4] || 0;
+    FLOW[i] = m.liquid ? 1 : t[5] || 0; IGNT[i] = t[6] || (m.ign ? 293 + 9 * Math.min(250, Math.round(m.ign / 2)) : 0); LIQ[i] = m.liquid ? 1 : 0;
+  });
+  const TA = 293, TA4 = TA * TA * TA * TA, EPSB = 0.7 * 5.67e-8, HCONV = 15, LV_WATER = 2.26e6, HEAT_DT = 0.004;
+  // flame contact heats a neighbour more slowly the more heat it takes to warm it
+  const FIRECOUP = new Float32Array(NM);
+  for (let i = 0; i < NM; i++) FIRECOUP[i] = Math.min(1, 1.5e6 / CV[i]);
+  // display byte for the thermal camera: square-root scale so warm (not glowing) things still show
+  const DISP = new Uint8Array(1024);
+  for (let k = 0; k < 1024; k++) DISP[k] = Math.min(255, Math.round(255 * Math.sqrt(k * 3 / 2500)));
+  const dispT = (t) => t <= TA ? 0 : DISP[Math.min(1023, ((t - TA) / 3) | 0)];
 
   const F_PATH = 1, F_CHAR = 2, F_SPALL = 4, F_CRACK = 8, F_BURN = 16, F_BRUISE = 32, F_MELT = 64, F_BLAST = 128;
   const K = { DEBRIS: 1, FRAG: 2, SPALL: 3, FIRE: 4, SMOKE: 5, JET: 6, PELLET: 7, SPARK: 8, ERA: 9, EJECTA: 10, PLASMA: 11 };
@@ -82,6 +111,10 @@ window.BAL = window.BAL || {};
       this.mat = new Uint8Array(N); this.orig = new Uint8Array(N); this.hp = new Uint8Array(N);
       this.heat = new Uint8Array(N); this.flag = new Uint8Array(N); this.tag = new Uint8Array(N); this.noise = new Uint8Array(N);
       for (let i = 0; i < N; i++) this.noise[i] = (Math.random() * 255) | 0;
+      // temperature (K), its starting value, melt fraction (for water: the share boiled off), phase bits
+      // (1 = liquid, 2 = re-solidified melt, 4 = free liquid that is no longer held in a tank or layer)
+      this.T = new Float32Array(N); this.Tbase = new Float32Array(N); this.mf = new Float32Array(N); this.ph = new Uint8Array(N);
+      this.acc = new Float32Array(N); this.stamp = new Uint32Array(N); this.stampN = 0;
       this.px = new Float32Array(PMAX); this.py = new Float32Array(PMAX); this.vx = new Float32Array(PMAX); this.vy = new Float32Array(PMAX);
       this.life = new Float32Array(PMAX); this.bud = new Float32Array(PMAX); this.kind = new Uint8Array(PMAX); this.pm = new Uint8Array(PMAX);
       this.np = 0;
@@ -107,7 +140,7 @@ window.BAL = window.BAL || {};
       this.s = s;
       s.seed = sc.seed || 12345; s.t = 0; s.frame = 0; s.nextId = 1; s.events = []; s.done = false; s.slow = false; s.fireAcc = 0;
       s.blasts = []; s.crater = null; s.wave = null; s.jet = null; s.fuze = -1; s.cook = {}; s.flash = 0; s.flashX = 0; s.flashY = 0; s.deep = 0; s.cont = null;
-      s.box = [W, H, -1, -1];
+      s.box = [W, H, -1, -1]; s.lbox = [W, H, -1, -1]; s.flowing = 0; s.molten = 0; s.recast = 0; s.Thot = TA; s.said = {};
       // Layers (ERA, thickness scale, plate options)
       let layers = tg.layers.map((l) => [l[0], l[1]]);
       if (tg.plate) layers = [[sc.opts.plateMat || "rha", sc.opts.plateT || 0.025]];
@@ -191,6 +224,7 @@ window.BAL = window.BAL || {};
       this.geo = geo;
       // Rasterise
       this.raster(objects, layers, sc.lateral || 0);
+      this.thermSetup();
       // Projectile
       const startBack = Math.min(Px / Math.max(dir[0], 0.05), Py / Math.max(dir[1], 0.05), 0.12 * W) * 0.9;
       const pr = {
@@ -403,6 +437,9 @@ window.BAL = window.BAL || {};
         }
       }
       orig.set(mat);
+      const ice = MID.ice;
+      for (let i = 0; i < N; i++) this.Tbase[i] = orig[i] === ice ? 263 : TA;
+      this.T.set(this.Tbase); this.mf.fill(0); this.ph.fill(0);
       for (let i = 0; i < N; i++) if (tag[i]) tagNames[tag[i] - 1].cells++;
       this.tags = tagNames;
       this.s.tags = tagNames.map((t) => ({ hit: 0, burned: 0, inj: 0 }));
@@ -436,13 +473,48 @@ window.BAL = window.BAL || {};
     }
     log(text) { this.s.events.push({ t: this.s.t, text }); }
     touch(x, y) { const b = this.s.box; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
-    heatCell(i, h) { if (h > this.heat[i]) { this.heat[i] = h > 255 ? 255 : h; this.touch(i % W, (i / W) | 0); } }
+    // Raise a cell to at least a temperature. Callers give the old 0..255 heat scale (293 K + 9 K a step).
+    // Surface heating (friction, sparks, fragments, flash) only reaches a thin skin, about 1.5 mm, so on cells
+    // bigger than that the cell's average warms less. Things that burn still catch from their hot skin, and
+    // full = true heats the whole cell (shock-melted rock in a crater wall).
+    heatCell(i, h, full) {
+      let t = TA + 9 * Math.min(h, 255);
+      const m = this.mat[i];
+      if (!full && m && !IGNT[m] && this.cs > 1.5e-3) t = TA + (t - TA) * 1.5e-3 / this.cs;
+      this.heatK(i, t);
+    }
+    heatK(i, t) { if (t > this.T[i]) { this.T[i] = t; this.heat[i] = dispT(t); this.touch(i % W, (i / W) | 0); } }
+    isLiq(j) { const m = this.mat[j]; return m && (LIQ[m] || (TM[m] && this.mf[j] >= 1)); }
+    wake(x, y) { const b = this.s.lbox; if (x - 2 < b[0]) b[0] = Math.max(0, x - 2); if (y - 2 < b[1]) b[1] = Math.max(0, y - 2); if (x + 2 > b[2]) b[2] = Math.min(W - 1, x + 2); if (y + 2 > b[3]) b[3] = Math.min(H - 1, y + 2); }
+
+    // Conduction coefficients for this run's cell size: an explicit scheme, split into up to 4 sub-steps,
+    // each pair's exchange capped so it stays stable (on sub-millimetre cells heat moves a little slower than real).
+    thermSetup() {
+      const cs = this.cs, present = new Uint8Array(NM);
+      for (let i = 0; i < N; i++) present[this.orig[i]] = 1;
+      present[MID.water] = present[MID.water] || present[MID.ice];
+      let amax = 0;
+      for (let m = 1; m < NM; m++) if (present[m]) amax = Math.max(amax, KC[m] / CV[m]);
+      const c = amax * HEAT_DT / (cs * cs);
+      this.nsub = c < 1e-5 ? 0 : Math.min(4, Math.ceil(c / 0.2));
+      const dts = HEAT_DT / Math.max(1, this.nsub);
+      this.G = new Float32Array(NM * NM);
+      for (let a = 1; a < NM; a++) for (let b = 1; b < NM; b++) {
+        const kh = 2 * KC[a] * KC[b] / (KC[a] + KC[b]);
+        this.G[a * NM + b] = Math.min(kh * dts / (cs * cs), 0.2 * Math.min(CV[a], CV[b]));
+      }
+      this.LOSS = new Float32Array(NM);
+      for (let m = 1; m < NM; m++) this.LOSS[m] = HEAT_DT / (CV[m] * cs);
+    }
     hitTag(i, how) { const t = this.tag[i]; if (!t) return; const st = this.s.tags[t - 1]; if (how === 1) st.hit++; else if (how === 2) st.burned++; else st.inj++; }
 
     removeCell(i, fl) {
       if (!this.mat[i]) return;
       this.hitTag(i, 1);
-      this.mat[i] = 0; this.hp[i] = 0; this.flag[i] |= fl;
+      this.mat[i] = 0; this.hp[i] = 0; this.flag[i] |= fl; this.mf[i] = 0; this.ph[i] = 0;
+      // liquid next to the new gap can now run into it
+      const x = i % W, y = (i / W) | 0;
+      if ((x > 0 && this.isLiq(i - 1)) || (x < W - 1 && this.isLiq(i + 1)) || (y > 0 && this.isLiq(i - W)) || (y < H - 1 && this.isLiq(i + W))) this.wake(x, y);
     }
 
     // ------------------------------------------------------------------ stepping
@@ -452,6 +524,7 @@ window.BAL = window.BAL || {};
       const want = (s.slow ? 1 / 30 : s.baseFrame) * (speed || 1);
       let simT = 0, n = 0;
       const cap = s.slow ? 40 : 260;
+      this.passes = 12;
       while (simT < want && n < cap && !s.done) {
         const dt = s.slow ? s.dtSlow : s.dtFast;
         this.step(dt); simT += dt; n++;
@@ -476,13 +549,19 @@ window.BAL = window.BAL || {};
       for (const k in s.cook) { const c = s.cook[k]; if (!c.done && s.t >= c.at) { c.done = 1; this.cookOff(+k); } }
       s.flash *= Math.pow(0.3, dt / Math.max(s.dtFast * 20, 1e-9));
       s.fireAcc += dt;
-      if (s.fireAcc >= 0.004) { s.fireAcc -= 0.004; this.stepFire(); }
+      // heat passes keep to their 4 ms of simulated time; when a frame takes big steps (blast waves on
+      // metre-sized cells) at most a dozen run per frame and the rest of the time is dropped
+      if (s.fireAcc >= HEAT_DT) {
+        s.fireAcc -= HEAT_DT;
+        if (s.fireAcc > HEAT_DT) s.fireAcc = HEAT_DT;
+        if (this.passes-- > 0) { this.stepHeat(); this.stepLiquid(); }
+      }
       const busy = s.p.on || (s.jet && s.jet.on) || fast || s.blasts.some((b) => !b.done) || (s.crater && !s.crater.done) || (s.wave && !s.wave.done) || s.jetAt || s.fuze >= 0;
       if (!busy && !s.slow) { s.slow = true; s.slowStart = s.t; }
       if (busy && s.slow) s.slow = false;
       if (s.slow) {
         const pend = Object.values(s.cook).some((c) => !c.done);
-        if (!pend && (!s.burning || s.t - s.slowStart > 12) && this.np === 0) s.done = true;
+        if (!pend && (!s.burning || s.t - s.slowStart > 12) && this.np === 0 && !s.flowing && !s.molten && s.Thot < 373 && !s.pHot) s.done = true; // hot things keep it running to watch them cool
         if (s.t - (s.slowStart || 0) > 25) s.done = true;
       }
     }
@@ -1098,7 +1177,7 @@ window.BAL = window.BAL || {};
               this.addP(x + 0.5, y + 0.5, ex * sp, ey * sp, area ? 30 : 0.05, area ? K.EJECTA : K.DEBRIS, 0, m);
             }
           } else if (fr >= 1 && q < 2.1) {
-            if (this.mat[i]) { this.flag[i] |= F_CRACK; if (q < 1.25) this.heatCell(i, 255 - ((q - 1) * 400) | 0); }
+            if (this.mat[i]) { this.flag[i] |= F_CRACK; if (q < 1.25) this.heatCell(i, 255 - ((q - 1) * 400) | 0, true); }
           }
         }
       }
@@ -1163,46 +1242,244 @@ window.BAL = window.BAL || {};
       if (p1 >= nb) w.done = 1;
     }
 
-    // ------------------------------------------------------------------ fire
-    stepFire() {
+    // ------------------------------------------------------------------ heat, fire and melting
+    // One pass every 4 ms of simulated time over the cells that are off their starting temperature:
+    // conduction between neighbours (per-material conductivity and heat capacity), convection and
+    // radiation from faces open to the air, fire, melting and freezing with latent heat, boiling,
+    // vaporising, ignition, scalding of tissue. Hot air cools quickly.
+    say(key, text) { const s = this.s; if (!s.said[key]) { s.said[key] = 1; this.log(text); } }
+    stepHeat() {
       const s = this.s, b = s.box;
-      if (b[2] < 0) { s.burning = 0; return; }
-      const { heat, mat, flag, hp } = this;
-      let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, burning = 0;
+      this.coolRound();
+      if (b[2] < 0) { s.burning = 0; s.molten = 0; s.Thot = TA; return; }
+      const { heat, mat, flag, hp, T, Tbase, mf, ph, acc } = this;
       const x0 = Math.max(0, b[0] - 1), x1 = Math.min(W - 1, b[2] + 1), y0 = Math.max(0, b[1] - 1), y1 = Math.min(H - 1, b[3] + 1);
+      // conduction
+      const G = this.G;
+      for (let sub = 0; sub < this.nsub; sub++) {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
+            const m = mat[i];
+            if (!m) continue;
+            const ti = T[i], row = m * NM;
+            if (x < x1) { const mj = mat[i + 1]; if (mj) { const f = G[row + mj] * (T[i + 1] - ti); acc[i] += f; acc[i + 1] -= f; } }
+            if (y < y1) { const mj = mat[i + W]; if (mj) { const f = G[row + mj] * (T[i + W] - ti); acc[i] += f; acc[i + W] -= f; } }
+          }
+        }
+        for (let y = y0; y <= y1; y++) for (let x = x0, i = y * W + x0; x <= x1; x++, i++) if (acc[i] !== 0) { T[i] += acc[i] / CV[mat[i]]; acc[i] = 0; }
+      }
+      // everything else, cell by cell
+      const LOSS = this.LOSS, ICE = MID.ice, WATER = MID.water;
+      let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, burning = 0, molten = 0, hot = TA;
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
-          const i = y * W + x, h = heat[i];
-          if (!h) continue;
-          const m = mat[i];
+          const i = y * W + x;
+          let m = mat[i], t = T[i];
           if (flag[i] & F_BURN) {
-            if (!m) { flag[i] &= ~F_BURN; heat[i] = 120; }
+            if (!m) { flag[i] &= ~F_BURN; if (t < 1373) t = 1373; }
             else {
               burning++;
-              heat[i] = 190 + ((this.rnd() * 60) | 0);
+              t = 1100 + this.rnd() * 350;
               const br = BURNRATE[m];
-              if (hp[i] <= br) { hp[i] = 0; mat[i] = 0; flag[i] = (flag[i] | F_CHAR) & ~F_BURN; heat[i] = 140; }
+              if (hp[i] <= br) { hp[i] = 0; mat[i] = 0; m = 0; flag[i] = (flag[i] | F_CHAR) & ~F_BURN; t = 1550; }
               else hp[i] -= this.rnd() < 0.7 ? br : 0;
-              // spread
-              if (x > 0 && heat[i - 1] < 200) heat[i - 1] += 14;
-              if (x < W - 1 && heat[i + 1] < 200) heat[i + 1] += 14;
-              if (y > 0 && heat[i - W] < 200) heat[i - W] += 22;
-              if (y < H - 1 && heat[i + W] < 200) heat[i + W] += 8;
+              // flames heat the cells around, upward most
+              if (x > 0 && T[i - 1] < 1300) T[i - 1] += 126 * (mat[i - 1] ? FIRECOUP[mat[i - 1]] : 1);
+              if (x < W - 1 && T[i + 1] < 1300) T[i + 1] += 126 * (mat[i + 1] ? FIRECOUP[mat[i + 1]] : 1);
+              if (y > 0 && T[i - W] < 1300) T[i - W] += 198 * (mat[i - W] ? FIRECOUP[mat[i - W]] : 1);
+              if (y < H - 1 && T[i + W] < 1300) T[i + W] += 72 * (mat[i + W] ? FIRECOUP[mat[i + W]] : 1);
               if (this.rnd() < 0.015 && this.np < PMAX - 100) this.addP(x + 0.5, y - 0.5, this.gauss() * 2, -6 - this.rnd() * 6, 0.6 + this.rnd(), this.rnd() < 0.5 ? K.FIRE : K.SMOKE, 0, 0);
               if (AMMO[m]) this.ammoHeat(i);
             }
-          } else if (m && IGN[m] && h >= IGN[m]) {
-            flag[i] |= F_BURN; this.hitTag(i, 2);
-            if (!s.fireLogged) { s.fireLogged = 1; this.log(`Fire: ${MAT[m].name} ignited`); }
-          } else {
-            heat[i] = h - Math.max(1, h >> 5);
-            if (!m && heat[i] < 2) heat[i] = 0;
+            // the neighbours it just heated stay tracked
+            if (x - 1 < nx0) nx0 = Math.max(0, x - 1); if (y - 1 < ny0) ny0 = Math.max(0, y - 1);
+            if (x + 1 > nx1) nx1 = Math.min(W - 1, x + 1); if (y + 1 > ny1) ny1 = Math.min(H - 1, y + 1);
+          } else if (m) {
+            // convection and radiation from faces open to the air
+            const dv = t - TA;
+            if (dv > 1 || dv < -1) {
+              const e = (x > 0 && !mat[i - 1] ? 1 : 0) + (x < W - 1 && !mat[i + 1] ? 1 : 0) + (y > 0 && !mat[i - W] ? 1 : 0) + (y < H - 1 && !mat[i + W] ? 1 : 0);
+              if (e) {
+                const t2 = t * t;
+                let d = (HCONV * dv + EPSB * (t2 * t2 - TA4)) * e * LOSS[m];
+                if (dv > 0 ? d > 0.5 * dv : d < 0.5 * dv) d = 0.5 * dv;
+                t -= d;
+              }
+            }
+            // melting and freezing, with the heat of fusion
+            const tm = TM[m];
+            if (tm) {
+              let fr = mf[i];
+              if (t > tm && fr < 1) { fr += (t - tm) * CPL[m]; if (fr >= 1) { t = tm + (fr - 1) / CPL[m]; fr = 1; } else t = tm; }
+              else if (t < tm && fr > 0) { fr -= (tm - t) * CPL[m]; if (fr <= 0) { t = tm + fr / CPL[m]; fr = 0; } else t = tm; }
+              mf[i] = fr;
+              if (fr >= 1) {
+                if (m === ICE) {
+                  mat[i] = m = WATER; mf[i] = 0; ph[i] = 4; this.wake(x, y);
+                  this.say("ice", "Ice melted to water");
+                } else {
+                  molten++;
+                  if (!(ph[i] & 1)) { ph[i] |= 1; this.wake(x, y); this.say("m" + m, `${cap(MAT[m].name)} melted (${Math.round(tm - 273)} °C)`); }
+                }
+              } else if ((ph[i] & 1) && fr < 0.5) {
+                ph[i] = (ph[i] & ~1) | 2; s.recast++;
+                this.say("r" + m, `Molten ${MAT[m].name.toLowerCase()} froze solid again`);
+              }
+            }
+            // boiling water: the heat of vaporisation goes in first, then the cell is gone as steam
+            if (m === WATER) {
+              if (t > 373) {
+                let v = mf[i] + (t - 373) * 4186 / LV_WATER; t = 373;
+                if (v >= 1) { this.removeCell(i, F_MELT); m = 0; v = 0; this.say("boil", "Water boiled away into steam"); if (this.rnd() < 0.3 && this.np < PMAX - 100) this.addP(x + 0.5, y + 0.5, this.gauss() * 3, -4 - this.rnd() * 4, 0.8 + this.rnd(), K.SMOKE, 0, 0); }
+                mf[i] = v;
+              } else if (t < 372 && mf[i] > 0) mf[i] = 0;
+            } else if (TB[m] && t > TB[m]) {
+              this.removeCell(i, F_MELT); this.say("v" + m, `${cap(MAT[m].name)} vaporised`); m = 0;
+            }
+            if (m) {
+              if (IGNT[m] && t >= IGNT[m]) {
+                flag[i] |= F_BURN; this.hitTag(i, 2);
+                if (!s.fireLogged) { s.fireLogged = 1; this.log(`Fire: ${MAT[m].name} ignited`); }
+              }
+              // living tissue is scalded past ~60 °C and charred well above boiling
+              if (SOFT[m] && !LIQ[m] && t > 335 && !(flag[i] & F_BRUISE)) { flag[i] |= F_BRUISE; this.hitTag(i, 3); }
+              if (SOFT[m] && !LIQ[m] && t > 450) flag[i] |= F_CHAR;
+              if (t > hot) hot = t;
+            }
           }
-          if (heat[i]) { if (x < nx0) nx0 = x; if (y < ny0) ny0 = y; if (x > nx1) nx1 = x; if (y > ny1) ny1 = y; }
+          if (!m) t = TA + (t - TA) * 0.97; // hot gas mixes away in a fraction of a second
+          const dev = t - Tbase[i];
+          if (dev > 0.5 || dev < -0.5 || mf[i] > 0 || (flag[i] & F_BURN)) {
+            T[i] = t; heat[i] = dispT(t);
+            if (x < nx0) nx0 = x; if (y < ny0) ny0 = y; if (x > nx1) nx1 = x; if (y > ny1) ny1 = y;
+          } else { T[i] = Tbase[i]; heat[i] = 0; }
         }
       }
       b[0] = nx0; b[1] = ny0; b[2] = nx1; b[3] = ny1;
-      s.burning = burning;
+      s.burning = burning; s.molten = molten; s.Thot = hot;
+    }
+
+    // A round that has stopped in the target gives its heat to what is around it (or to the air).
+    coolRound() {
+      const s = this.s, p = s.p;
+      s.pHot = 0;
+      if (!p || p.m0 == null || p.on || !p.contact || !(p.mass > 0) || p.phase === "vap" || p.det || p.exitV >= 0) return;
+      if (Math.abs(p.Tk - TA) < 0.5) return;
+      const gx = p.x | 0, gy = p.y | 0;
+      if (gx < 1 || gy < 1 || gx >= W - 1 || gy >= H - 1) return;
+      s.pHot = p.Tk > 373 ? 1 : 0;
+      const k = PROJ[p.pk], C = p.mass * k.cp, r = Math.max(p.dv || p.d || 0.005, 1e-3) / 2;
+      // nearest solid within the round's own radius (plus a little): the walls of its hole
+      let j = -1, best = 1e9;
+      const R = Math.min(40, Math.ceil(r / this.cs) + 2);
+      for (let dy = -R; dy <= R; dy++) {
+        const yy = gy + dy;
+        if (yy < 0 || yy >= H) continue;
+        for (let dx = -R; dx <= R; dx++) {
+          const xx = gx + dx, d2 = dx * dx + dy * dy;
+          if (xx < 0 || xx >= W || d2 >= best) continue;
+          if (this.mat[yy * W + xx]) { best = d2; j = yy * W + xx; }
+        }
+      }
+      if (j >= 0) {
+        // it touches every wall cell about as close as the nearest one: share the heat between them
+        const cs = this.cs, lim2 = Math.pow(Math.sqrt(best) + 1.5, 2), cells = [];
+        let sw = 0, sC = 0;
+        for (let dy = -R; dy <= R; dy++) {
+          const yy = gy + dy;
+          if (yy < 0 || yy >= H) continue;
+          for (let dx = -R; dx <= R; dx++) {
+            const xx = gx + dx;
+            if (xx < 0 || xx >= W || dx * dx + dy * dy > lim2) continue;
+            const q = yy * W + xx, mq = this.mat[q];
+            if (!mq) continue;
+            const Cq = CV[mq] * cs * cs * cs;
+            cells.push(q, Cq); sw += Cq * (p.Tk - this.T[q]); sC += Cq;
+          }
+        }
+        const mj = this.mat[j], Tm = p.Tk - sw / sC;
+        let Q = 4 * PI * KC[mj] * r * (p.Tk - Tm) * HEAT_DT;
+        const lim = sw * C / (C + sC); // no further than a common temperature
+        if (Math.abs(Q) > Math.abs(lim)) Q = lim;
+        if (sw !== 0) {
+          p.Tk -= Q / C;
+          for (let n = 0; n < cells.length; n += 2) {
+            const q = cells[n], Cq = cells[n + 1], t = this.T[q] + Q * (p.Tk + Q / C - this.T[q]) / sw;
+            this.T[q] = t; this.heat[q] = dispT(t); this.touch(q % W, (q / W) | 0);
+          }
+        }
+      } else {
+        const t2 = p.Tk * p.Tk, A = PI * 2 * r * (p.L || 2 * r) + 2 * PI * r * r;
+        let Q = (HCONV * (p.Tk - TA) + EPSB * (t2 * t2 - TA4)) * A * HEAT_DT;
+        if (Q > 0.5 * (p.Tk - TA) * C) Q = 0.5 * (p.Tk - TA) * C;
+        p.Tk -= Q / C;
+      }
+    }
+
+    // Liquids run downhill: molten cells, water from melted ice, and water or fuel that has a hole to
+    // run into (a tank or a layer keeps its liquid unless something punched a gap in it). Runny melts
+    // move a few metres a second; glassy rock melt barely creeps.
+    stepLiquid() {
+      const s = this.s, lb = s.lbox;
+      if (lb[2] < 0) { s.flowing = 0; return; }
+      const { mat, orig, mf, ph } = this;
+      const base = 3 * HEAT_DT / this.cs, tick = ++this.stampN, st = this.stamp;
+      const dir = (s.frame & 1) ? 1 : -1;
+      let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, moved = 0;
+      const open = (j, held) => mat[j] === 0 && (!held || orig[j] !== 0);
+      for (let y = lb[3]; y >= lb[1]; y--) {
+        for (let k = 0; k <= lb[2] - lb[0]; k++) {
+          const x0 = dir > 0 ? lb[0] + k : lb[2] - k;
+          let i = y * W + x0;
+          if (st[i] === tick) continue;
+          const m = mat[i];
+          if (!m) continue;
+          if (!(LIQ[m] || (TM[m] && mf[i] >= 1))) continue;
+          const held = LIQ[m] && !(ph[i] & 4);
+          let x = x0, yy = y, any = false;
+          let n = base * FLOW[m];
+          n = Math.min(4, (n | 0) + (this.rnd() < n - (n | 0) ? 1 : 0));
+          for (let step = 0; ; step++) {
+            const below = yy < H - 1;
+            let j = -1;
+            if (below && open(i + W, held)) j = i + W;
+            else if (below && mat[i + W] && this.isLiq(i + W) && RHO[mat[i + W]] < 0.8 * RHO[m]) j = i + W; // sinks through a lighter liquid
+            else {
+              const d = this.rnd() < 0.5 ? -1 : 1;
+              if (below && x + d >= 0 && x + d < W && open(i + W + d, held)) j = i + W + d;
+              else if (below && x - d >= 0 && x - d < W && open(i + W - d, held)) j = i + W - d;
+              // sideways only under the weight of liquid above, or toward an edge it can drop over,
+              // so a puddle settles instead of wandering
+              else {
+                const push = yy > 0 && this.isLiq(i - W);
+                const side = (dx) => x + dx >= 0 && x + dx < W && open(i + dx, held) && (push || (below && open(i + W + dx, held)) || (x + 2 * dx >= 0 && x + 2 * dx < W && below && open(i + W + 2 * dx, held)));
+                if (side(d)) j = i + d; else if (side(-d)) j = i - d;
+              }
+            }
+            if (j < 0) break;
+            any = true;
+            if (step >= n) break; // could move, but not this pass
+            this.moveCell(i, j);
+            st[j] = tick; i = j; x = j % W; yy = (j / W) | 0; moved++;
+          }
+          if (any) { if (x < nx0) nx0 = x; if (yy < ny0) ny0 = yy; if (x > nx1) nx1 = x; if (yy > ny1) ny1 = yy; }
+        }
+      }
+      if (nx1 < 0) { lb[0] = W; lb[1] = H; lb[2] = -1; lb[3] = -1; s.flowing = 0; return; }
+      lb[0] = Math.max(0, nx0 - 2); lb[1] = Math.max(0, ny0 - 2); lb[2] = Math.min(W - 1, nx1 + 2); lb[3] = Math.min(H - 1, ny1 + 2);
+      s.flowing = 1;
+      if (moved && !s.said.flow && s.molten) this.say("flow", "Molten material is running and pooling");
+    }
+    moveCell(i, j) {
+      const MF = F_CHAR | F_CRACK | F_BURN | F_BRUISE;
+      const sw = (a) => { const t = a[i]; a[i] = a[j]; a[j] = t; };
+      sw(this.mat); sw(this.hp); sw(this.T); sw(this.mf); sw(this.ph); sw(this.tag); sw(this.heat);
+      const fi = this.flag[i], fj = this.flag[j];
+      this.flag[j] = (fj & ~MF) | (fi & MF);
+      this.flag[i] = (fi & ~MF) | (fj & MF) | (this.ph[j] & 1 ? F_MELT : 0);
+      const t = this.T[j];
+      if (t - this.Tbase[j] > 0.5 || t - this.Tbase[j] < -0.5) this.touch(j % W, (j / W) | 0);
+      if (this.T[i] - this.Tbase[i] > 0.5 || this.T[i] - this.Tbase[i] < -0.5) this.touch(i % W, (i / W) | 0);
     }
 
     ammoHeat(i) {
@@ -1233,13 +1510,26 @@ window.BAL = window.BAL || {};
         frame: s.frame, s: JSON.stringify(s),
         mat: this.mat.slice(), hp: this.hp.slice(), heat: this.heat.slice(), flag: this.flag.slice(), np: n,
         P: [this.px.slice(0, n), this.py.slice(0, n), this.vx.slice(0, n), this.vy.slice(0, n), this.life.slice(0, n), this.bud.slice(0, n), this.kind.slice(0, n), this.pm.slice(0, n)],
+        ph: this.ph.slice(), tb: null,
       };
+      // temperatures and melt fractions only inside the box of cells that are off their starting values
+      const b = s.box;
+      if (b[2] >= 0) {
+        const w = b[2] - b[0] + 1, h = b[3] - b[1] + 1, Tc = new Float32Array(w * h), Mc = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) { const r0 = (b[1] + y) * W + b[0]; Tc.set(this.T.subarray(r0, r0 + w), y * w); Mc.set(this.mf.subarray(r0, r0 + w), y * w); }
+        snap.tb = [b[0], b[1], w, h]; snap.T = Tc; snap.mf = Mc;
+      }
       this.snaps.push(snap);
       if (this.snaps.length > 70) { this.snaps = this.snaps.filter((x, k) => k % 2 === 0 || k === this.snaps.length - 1); this.snapEvery *= 2; }
     }
     restore(snap) {
       this.s = JSON.parse(snap.s);
       this.mat.set(snap.mat); this.hp.set(snap.hp); this.heat.set(snap.heat); this.flag.set(snap.flag);
+      this.ph.set(snap.ph); this.T.set(this.Tbase); this.mf.fill(0);
+      if (snap.tb) {
+        const [bx, by, w, h] = snap.tb;
+        for (let y = 0; y < h; y++) { const r0 = (by + y) * W + bx; this.T.set(snap.T.subarray(y * w, y * w + w), r0); this.mf.set(snap.mf.subarray(y * w, y * w + w), r0); }
+      }
       const n = snap.np; this.np = n;
       const A = [this.px, this.py, this.vx, this.vy, this.life, this.bud, this.kind, this.pm];
       for (let k = 0; k < 8; k++) A[k].set(snap.P[k]);

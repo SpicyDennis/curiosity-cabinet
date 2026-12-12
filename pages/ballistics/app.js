@@ -442,6 +442,9 @@
       s.jet && s.jet.on ? ["Jet", Math.round(s.jet.f * 100) + "% left"] : null,
       s.deep > 0.005 ? ["Below the surface", B.fmtLen(s.deep) + " at the deepest point"] : null,
       s.cont ? ["Beyond the view", s.cont.stop ? "stops after another " + B.fmtLen(s.cont.dist) : "flies on at " + B.fmtSpeed(s.cont.v)] : null,
+      s.Thot > 313 ? ["Hottest material", fmtT(s.Thot)] : null,
+      s.molten ? ["Molten now", fmtArea(s.molten * imp.cs * imp.cs) + (s.flowing ? " · flowing" : "")] : null,
+      s.recast ? ["Frozen melt", fmtArea(s.recast * imp.cs * imp.cs)] : null,
       ["Cell size", B.fmtLen(imp.cs)],
     ];
     const sm = imp.summary();
@@ -471,6 +474,8 @@
     ];
     return `<h3>Projectile</h3>${B.projSketch(imp)}${kv(list)}`;
   }
+  // area of a patch of the cross-section
+  function fmtArea(a) { return a < 1e-4 ? B.sig(a * 1e6, 2) + " mm²" : a < 1 ? B.sig(a * 1e4, 2) + " cm²" : B.sig(a, 2) + " m²"; }
   function fmtT(K) { return K > 1e6 ? B.sig(K, 2) + " K" : Math.round(K - 273.15) + " °C"; }
   function hudAfter() {
     if (!fx) return "<h3>Aftermath</h3><p>Nothing reached the ground.</p>";
@@ -604,10 +609,11 @@
         const i = gy * imp.W + gx, o = imp.orig[i], m = imp.mat[i], f = imp.flag[i], F = B.FLAGS;
         if (!o && !m) { tip.style.display = "none"; return; }
         const name = B.MAT[m || o].name + (m && m !== o && o ? ` (was ${B.MAT[o].name})` : m && !o ? "" : "");
-        const why = !m ? (f & F.F_PATH ? "punched out by the projectile" : f & F.F_SPALL ? "knocked out by fragments" : f & F.F_MELT ? "vaporised" : f & F.F_BLAST ? "blown away by blast" : f & F.F_CHAR ? "burned away" : "gone") : (f & F.F_BURN ? "burning" : f & F.F_CRACK ? "cracked" : f & F.F_BRUISE ? "bruised / burned" : "intact");
+        const ph = imp.ph[i], mf = imp.mf[i], Tc = imp.T[i];
+        const melt = m && ph & 1 ? "molten" : m && mf > 0 ? (B.MAT[m].key === "water" ? `boiling (${Math.round(mf * 100)}% gone to steam)` : `melting (${Math.round(mf * 100)}%)`) : m && ph & 2 ? "re-solidified melt" : "";
+        const why = !m ? (f & F.F_PATH ? "punched out by the projectile" : f & F.F_SPALL ? "knocked out by fragments" : f & F.F_MELT ? "melted or vaporised" : f & F.F_BLAST ? "blown away by blast" : f & F.F_CHAR ? "burned away" : "gone") : melt || (f & F.F_BURN ? "burning" : f & F.F_CRACK ? "cracked" : f & F.F_BRUISE ? "bruised / burned" : "intact");
         const tg = imp.tag[i] ? imp.tags[imp.tag[i] - 1].name + " · " : "";
-        const h = imp.heat[i];
-        tip.innerHTML = `${tg}<b>${name}</b><br>${why}${h > 10 ? ` · ~${Math.round(20 + h * 12)} °C` : ""}`;
+        tip.innerHTML = `${tg}<b>${name}</b><br>${why}${Math.abs(Tc - 293) > 2 ? ` · ${Math.round(Tc - 273.15)} °C` : ""}`;
         tip.style.display = "block"; tip.style.left = (e.clientX - r.left + 14) + "px"; tip.style.top = (e.clientY - r.top + 10) + "px";
       } else tip.style.display = "none";
     }

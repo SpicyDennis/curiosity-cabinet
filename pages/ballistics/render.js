@@ -27,7 +27,7 @@ window.BAL = window.BAL || {};
   B.drawImpact = function (ctx, imp, view, cw, ch) {
     const W = imp.W, H = imp.H, N = W * H;
     if (!offCanvas) { offCanvas = document.createElement("canvas"); offCanvas.width = W; offCanvas.height = H; offCtx = offCanvas.getContext("2d"); img = offCtx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); }
-    const { mat, orig, flag, heat, hp, noise } = imp;
+    const { mat, orig, flag, heat, hp, noise, T, ph } = imp;
     const { F_PATH, F_CHAR, F_SPALL, F_CRACK, F_BURN, F_BRUISE, F_MELT, F_BLAST } = F();
     const mode = view.mode, t = imp.s.t;
     const flick = (t * 9000) | 0;
@@ -67,11 +67,19 @@ window.BAL = window.BAL || {};
             r = 6; g = 6; b = 9;
             if (f & F_CHAR) { r = 20; g = 14; b = 10; }
           } else { r = skyR; g = skyG; b = skyB; }
-          if (h > 12) {
-            const a = Math.min(0.95, (h - 12) / 200);
-            r += (BBR[h] - r) * a; g += (BBG[h] - g) * a; b += (BBB[h] - b) * a;
-            if (f & F_BURN) { const fl = ((noise[i] + flick) & 63) / 63; r = 255; g = 120 + fl * 110; b = 30 + fl * 30; }
+          if (m && ph) {
+            const q = ph[i];
+            // molten: a liquid sheen that shimmers; re-solidified melt: a darker glassy skin with glints
+            if (q & 1) { const sh = ((noise[i] + flick * 3) & 31) / 31; r = r * 0.8 + 40 + 30 * sh; g = g * 0.8 + 38 + 30 * sh; b = b * 0.8 + 44 + 34 * sh; }
+            else if (q & 2) { r = r * 0.7 + 10; g = g * 0.7 + 10; b = b * 0.72 + 14; if ((noise[i] & 15) === 0) { r += 50; g += 50; b += 55; } }
           }
+          // incandescence starts near 450 °C (a dull red) and runs to white
+          const tk = T ? T[i] : 293 + 9 * h;
+          if (tk > 720) {
+            const hb = Math.min(255, (tk - 293) / 9) | 0, a = Math.min(0.95, (tk - 720) / 1400);
+            r += (BBR[hb] - r) * a; g += (BBG[hb] - g) * a; b += (BBB[hb] - b) * a;
+          }
+          if (f & F_BURN) { const fl = ((noise[i] + flick) & 63) / 63; r = 255; g = 120 + fl * 110; b = 30 + fl * 30; }
         }
         buf[i] = pack(clamp(r, 0, 255) | 0, clamp(g, 0, 255) | 0, clamp(b, 0, 255) | 0);
       }
