@@ -27,11 +27,14 @@
     // Keys typed into the drawer shouldn't reach the exhibit's own shortcuts.
     box.addEventListener("keydown", (e) => e.stopPropagation());
     box.addEventListener("pointerdown", (e) => e.stopPropagation());
-    let parent = box;
+    let parent = box, secTitle = "";
+    // Each control is saved under its section and label (Prefs, from site.js). Pass save: false to opt out.
+    const P = window.Prefs;
+    const remember = (o, apply) => (o.save === false || !P || P.auto === false) ? Object.assign(() => {}, { sync() {} }) : P.control(P.key(secTitle, o.label), apply);
 
     return {
       el: wrap,
-      section(title) { const h = el("h4", null, title); box.appendChild(h); parent = box; return h; },
+      section(title) { secTitle = title; const h = el("h4", null, title); box.appendChild(h); parent = box; return h; },
       slider(o) {
         const fmt = o.fmt || ((v) => v);
         const w = el("label", "tw-slider", `<span>${o.label}</span><output></output>`);
@@ -39,19 +42,21 @@
         Object.assign(inp, { type: "range", min: o.min, max: o.max, step: o.step || 1, value: o.value });
         const out = w.querySelector("output");
         out.textContent = fmt(+inp.value);
-        inp.addEventListener("input", () => { out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); });
+        const save = remember(o, (v) => { inp.value = v; out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); o.onChange && o.onChange(+inp.value); });
+        inp.addEventListener("input", () => { out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); save(+inp.value); });
         if (o.onChange) inp.addEventListener("change", () => o.onChange(+inp.value));
         w.appendChild(inp);
         parent.appendChild(w);
-        return { input: inp, get value() { return +inp.value; }, set(v) { inp.value = v; out.textContent = fmt(+inp.value); } };
+        return { input: inp, get value() { return +inp.value; }, set(v) { inp.value = v; out.textContent = fmt(+inp.value); save.sync(+inp.value); } };
       },
       toggle(o) {
         const w = el("label", "tw-toggle", `<input type="checkbox"><span>${o.label}</span>`);
         const inp = w.querySelector("input");
         inp.checked = !!o.value;
-        inp.addEventListener("change", () => o.onToggle(inp.checked));
+        const save = remember(o, (v) => { inp.checked = !!v; o.onToggle(inp.checked); });
+        inp.addEventListener("change", () => { o.onToggle(inp.checked); save(inp.checked); });
         parent.appendChild(w);
-        return { set(v) { inp.checked = v; }, get value() { return inp.checked; } };
+        return { set(v) { inp.checked = v; save.sync(!!v); }, get value() { return inp.checked; } };
       },
       choice(o) {
         const w = el("div", "tw-choice");
@@ -61,23 +66,26 @@
           const v = typeof opt === "object" ? opt.value : opt, t = typeof opt === "object" ? opt.label : opt;
           const b = el("button", null, t);
           b.dataset.v = v;
-          b.onclick = () => { set(v); o.onPick(v); };
+          b.onclick = () => { set(v); o.onPick(v); save(v); };
           row.appendChild(b);
           return b;
         });
         function set(v) { btns.forEach((b) => b.classList.toggle("on", b.dataset.v === String(v))); }
+        const vals = o.options.map((opt) => typeof opt === "object" ? opt.value : opt);
+        const save = remember(o, (v) => { const m = vals.find((x) => String(x) === String(v)); if (m === undefined) return; set(m); o.onPick(m); });
         set(o.value);
         w.appendChild(row);
         parent.appendChild(w);
-        return { set };
+        return { set(v) { set(v); save.sync(v); } };
       },
       color(o) {
         const w = el("label", "tw-toggle", `<input type="color"><span>${o.label}</span>`);
         const inp = w.querySelector("input");
         inp.value = o.value;
-        inp.addEventListener("input", () => o.onPick(inp.value));
+        const save = remember(o, (v) => { inp.value = v; o.onPick(inp.value); });
+        inp.addEventListener("input", () => { o.onPick(inp.value); save(inp.value); });
         parent.appendChild(w);
-        return { set(v) { inp.value = v; } };
+        return { set(v) { inp.value = v; save.sync(v); } };
       },
       buttons(list) {
         const row = el("div", "tw-row");

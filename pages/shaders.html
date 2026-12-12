@@ -53,6 +53,7 @@
 
 <script>
 (() => {
+  if (window.Prefs) Prefs.auto = false; // the whole recipe is saved as one, below
   const cv = document.getElementById("cv"), panel = document.getElementById("panel"), stage = document.getElementById("stage");
   const gl = cv.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true, alpha: false });
   if (!gl) {
@@ -775,6 +776,7 @@
         const v = typeof S[k] === "number" ? +S[k].toFixed(4) : S[k];
         if (JSON.stringify(v) !== JSON.stringify(D[k])) diff[k] = v;
       }
+      if (window.Prefs) Prefs.set("state", JSON.stringify(diff));
       history.replaceState(null, "", Object.keys(diff).length ? "#" + encodeURIComponent(JSON.stringify(diff)) : location.pathname + location.search);
     }, 300);
   }
@@ -1020,6 +1022,15 @@
   vidStatus();
   let start = {};
   try { if (location.hash.length > 1) start = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch (e) { start = {}; }
+  // No link: pick up where you left off, minus anything that would ask for the camera or microphone on arrival.
+  if (!Object.keys(start).length && window.Prefs && Prefs.has("state")) {
+    try {
+      start = JSON.parse(Prefs.get("state")) || {};
+      if (start.pattern === "video") delete start.pattern;
+      if (start.mods) start.mods = start.mods.map((m) => m && AUDIO_SOURCES.includes(m.s) ? Object.assign({}, m, { s: D.mods[0].s }) : m);
+      if (!Object.keys(start).length) start = { pattern: D.pattern };
+    } catch (e) { start = {}; }
+  }
   load(Object.keys(start).length ? start : PRESETS["Lava lamp"]);
   requestAnimationFrame((t) => { last = t; frame(t); });
 })();

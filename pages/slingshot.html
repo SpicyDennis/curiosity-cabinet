@@ -91,7 +91,7 @@
   }
 
   function loadLevel(i) {
-    L = i; level = LEVELS[i]; shots = 0; fails = []; trail = []; probe = null; state = "aim"; t = 0;
+    L = i; level = LEVELS[i]; if (window.Prefs) Prefs.set("level", i); shots = 0; fails = []; trail = []; probe = null; state = "aim"; t = 0;
     $("lvl").textContent = i + 1; $("lvls").textContent = LEVELS.length; $("shots").textContent = 0;
     $("over").classList.remove("show");
   }
@@ -223,7 +223,7 @@
 
   window.addEventListener("resize", resize);
   resize();
-  loadLevel(0);
+  { const i = window.Prefs && Prefs.get("level"); loadLevel(Number.isInteger(i) && i >= 0 && i < LEVELS.length ? i : 0); }
   requestAnimationFrame(frame);
 })();
 </script>

@@ -66,6 +66,15 @@
   // ---------- control panel ----------
   function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
 
+  // Each control is saved under its section title and label (Prefs, from site.js). Pass save: false to opt out.
+  function remember(parent, o, apply) {
+    const P = window.Prefs;
+    if (o.save === false || !P || P.auto === false) { const f = () => {}; f.sync = f; return f; }
+    const sec = parent && parent.closest ? parent.closest(".ctl-section") : null;
+    const h = sec && sec.querySelector("h3");
+    return P.control(P.key(h ? h.textContent : "", o.label), apply);
+  }
+
   const UI = {
     el,
     // Size a canvas to the largest box of the given aspect (w/h) that fits its stage.
@@ -112,14 +121,15 @@
       Object.assign(inp, { type: "range", min: o.min, max: o.max, step: o.step || 1, value: o.value });
       const out = lab.querySelector("output");
       out.textContent = fmt(+inp.value);
-      inp.addEventListener("input", () => { out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); });
+      const save = remember(parent, o, (v) => { inp.value = v; out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); o.onChange && o.onChange(+inp.value); });
+      inp.addEventListener("input", () => { out.textContent = fmt(+inp.value); o.onInput && o.onInput(+inp.value); save(+inp.value); });
       if (o.onChange) inp.addEventListener("change", () => o.onChange(+inp.value));
       w.append(lab, inp);
       parent.appendChild(w);
       return {
         input: inp, el: w,
         get value() { return +inp.value; },
-        set(v) { inp.value = v; out.textContent = fmt(+inp.value); },
+        set(v) { inp.value = v; out.textContent = fmt(+inp.value); save.sync(+inp.value); },
         label(t) { lab.querySelector("span").textContent = t; },
       };
     },
@@ -134,17 +144,19 @@
         s.appendChild(op);
       }
       s.value = o.value;
-      s.addEventListener("change", () => o.onPick(s.value));
+      const save = remember(parent, o, (v) => { if (![...s.options].some((x) => x.value === String(v))) return; s.value = v; o.onPick(s.value); });
+      s.addEventListener("change", () => { o.onPick(s.value); save(s.value); });
       w.appendChild(s);
       parent.appendChild(w);
-      return { input: s, el: w, set(v) { s.value = v; }, get value() { return s.value; } };
+      return { input: s, el: w, set(v) { s.value = v; save.sync(s.value); }, get value() { return s.value; } };
     },
     // A colour picker; onPick gets "#rrggbb" while dragging.
     color(parent, o) {
       const lab = el("label", "colour", `<input type="color"><span>${o.label || ""}</span>`);
       const inp = lab.querySelector("input");
       inp.value = o.value;
-      inp.addEventListener("input", () => o.onPick(inp.value));
+      const save = remember(parent, o, (v) => { inp.value = v; o.onPick(inp.value); });
+      inp.addEventListener("input", () => { o.onPick(inp.value); save(inp.value); });
       parent.appendChild(lab);
       return { input: inp, el: lab, set(v) { inp.value = v; }, get value() { return inp.value; } };
     },
@@ -156,15 +168,17 @@
         const v = typeof opt === "object" ? opt.value : opt, t = typeof opt === "object" ? opt.label : opt;
         const b = el("button", "btn", t);
         b.dataset.v = v;
-        b.onclick = () => { set(v); o.onPick(v); };
+        b.onclick = () => { set(v); o.onPick(v); save(v); };
         row.appendChild(b);
         return b;
       });
       function set(v) { btns.forEach((b) => b.classList.toggle("on", b.dataset.v === String(v))); }
+      const vals = o.options.map((opt) => typeof opt === "object" ? opt.value : opt);
+      const save = remember(parent, o, (v) => { const m = vals.find((x) => String(x) === String(v)); if (m === undefined) return; set(m); o.onPick(m); });
       set(o.value);
       w.appendChild(row);
       parent.appendChild(w);
-      return { set, el: w };
+      return { set(v) { set(v); save.sync(v); }, el: w };
     },
     swatches(parent, o) {
       const w = el("div", "ctl");
@@ -175,23 +189,25 @@
         b.title = name;
         b.dataset.v = name;
         b.style.background = `linear-gradient(135deg, ${cols.join(",")})`;
-        b.onclick = () => { set(name); o.onPick(name); };
+        b.onclick = () => { set(name); o.onPick(name); save(name); };
         row.appendChild(b);
         return b;
       });
       function set(v) { btns.forEach((b) => b.classList.toggle("on", b.dataset.v === v)); }
+      const save = remember(parent, o, (v) => { if (!(v in o.palettes)) return; set(v); o.onPick(v); });
       set(o.value);
       w.appendChild(row);
       parent.appendChild(w);
-      return { set, el: w };
+      return { set(v) { set(v); save.sync(v); }, el: w };
     },
     toggle(parent, o) {
       const lab = el("label", "toggle", `<input type="checkbox"><span>${o.label}</span>`);
       const inp = lab.querySelector("input");
       inp.checked = !!o.value;
-      inp.addEventListener("change", () => o.onToggle(inp.checked));
+      const save = remember(parent, o, (v) => { inp.checked = !!v; o.onToggle(inp.checked); });
+      inp.addEventListener("change", () => { o.onToggle(inp.checked); save(inp.checked); });
       parent.appendChild(lab);
-      return { set(v) { inp.checked = v; }, get value() { return inp.checked; } };
+      return { set(v) { inp.checked = v; save.sync(!!v); }, get value() { return inp.checked; } };
     },
     buttons(parent, list) {
       const row = el("div", "row");

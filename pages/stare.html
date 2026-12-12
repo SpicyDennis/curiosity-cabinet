@@ -171,7 +171,7 @@
   }
 
   function pick(name) {
-    stop(); mode = name;
+    stop(); mode = name; if (window.Prefs) Prefs.set("illusion", name);
     [...$("tabs").children].forEach((b) => b.classList.toggle("on", b.textContent === name));
     const m = MODES[name];
     const timed = name === "The Spiral" || name === "Phantom Colours";
@@ -186,7 +186,7 @@
   $("tabs").innerHTML = Object.keys(MODES).map((n) => `<button>${n}</button>`).join("");
   $("tabs").addEventListener("click", (e) => { if (MODES[e.target.textContent]) pick(e.target.textContent); });
   window.addEventListener("resize", () => { if (mode === "The Lilac Chaser" || mode === "Fade Away") pick(mode); });
-  pick("The Spiral");
+  { const saved = window.Prefs && Prefs.get("illusion"); pick(saved && MODES[saved] ? saved : "The Spiral"); }
 })();
 </script>
 </body>

@@ -16,6 +16,10 @@
     zoom: 1, seed: 7, follow: 1, cam: 1, chart: 1,
   };
   const S = Object.assign({}, DEF);
+  // Your last settings come back on the next visit; a shared link (#...) wins over them.
+  if (window.Prefs) Prefs.auto = false;
+  const savePrefs = window.Prefs ? Prefs.state(S, Object.keys(DEF)) : () => {};
+  if (location.hash.length > 1) Object.assign(S, DEF);
   try {
     const q = new URLSearchParams(location.hash.slice(1));
     for (const [k, v] of q) if (k in DEF) S[k] = typeof DEF[k] === "number" ? +v : v;
@@ -562,6 +566,7 @@
     const q = new URLSearchParams();
     for (const k in DEF) if (S[k] !== DEF[k]) q.set(k, S[k]);
     history.replaceState(null, "", "#" + q.toString());
+    savePrefs();
   }
 
   // ------------------------------------------------------------------ loop

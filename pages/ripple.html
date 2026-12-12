@@ -83,7 +83,7 @@
     }
   }
   function setMode(m) {
-    mode = m; a.fill(0); b.fill(0); wall.fill(0); energy.fill(0); t = 0;
+    mode = m; if (window.Prefs) Prefs.set("mode", m); a.fill(0); b.fill(0); wall.fill(0); energy.fill(0); t = 0;
     [...$("modes").children].forEach((el) => el.classList.toggle("on", el.textContent === m));
     $("sub").textContent = MODES[m].sub; setTool(MODES[m].tool);
     sources = []; line = null;
@@ -216,7 +216,12 @@
   $("toolbar").addEventListener("click", (e) => { if (TOOLS[e.target.textContent]) setTool(e.target.textContent); });
   $("modes").innerHTML = Object.keys(MODES).map((m) => `<button>${m}</button>`).join("");
   $("modes").addEventListener("click", (e) => { if (MODES[e.target.textContent]) setMode(e.target.textContent); });
-  $("view").onclick = () => { bright = !bright; energy.fill(0); $("view").classList.toggle("on", bright); $("view").textContent = bright ? "Show waves" : "Show brightness"; };
+  $("view").onclick = () => { bright = !bright; energy.fill(0); $("view").classList.toggle("on", bright); $("view").textContent = bright ? "Show waves" : "Show brightness"; if (window.Prefs) Prefs.set("bright", bright); };
+  if (window.Prefs) Prefs.whenReady(() => {
+    const m = Prefs.get("mode");
+    if (m && MODES[m] && m !== mode) setMode(m);
+    if (Prefs.get("bright") === true && !bright) $("view").click();
+  });
   $("calm").onclick = () => { a.fill(0); b.fill(0); energy.fill(0); };
 
   let idle = 0;

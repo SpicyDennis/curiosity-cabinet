@@ -168,7 +168,9 @@
     const n = +e.target.dataset.n; if (!n || n === N) return; N = n;
     document.querySelectorAll(".mode button").forEach((b) => b.classList.toggle("on", b === e.target));
     stats.stick = [0, 0]; stats.swap = [0, 0]; history.stick = []; history.swap = []; show(); build();
+    if (window.Prefs) Prefs.set("doors", n);
   });
+  { const n = window.Prefs && Prefs.get("doors"); const b = n && document.querySelector(`.mode button[data-n="${n}"]`); if (b) b.click(); }
   window.addEventListener("resize", chart);
   build(); show();
 })();

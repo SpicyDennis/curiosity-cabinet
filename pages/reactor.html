@@ -254,7 +254,8 @@ let R = null;
 let showTrue = false;
 function start(scen) {
   const [sc, cy] = (scen || $("scen").value).split("|");
-  const speed = R ? R.s.speed : 1, mode = R ? R.s.ctl.faultMode : "realistic";
+  const P = window.Prefs;
+  const speed = R ? R.s.speed : P ? P.get("speed", 1) : 1, mode = R ? R.s.ctl.faultMode : P ? P.get("faults", "realistic") : "realistic";
   R = ReactorSim.create(sc, cy);
   R.s.speed = speed; R.s.ctl.faultMode = mode;
   lastLogSeq = -1; logEl.innerHTML = ""; acked = {}; bannerShown = {};
@@ -281,7 +282,7 @@ try { if (S.renderer.compileAsync) await S.renderer.compileAsync(S.scene, S.came
 // ---------- HUD ----------
 const SPEEDS = [[0, "❚❚"], [1, "1×"], [5, "5×"], [20, "20×"], [100, "100×"], [600, "600×"]];
 const speedBtns = SPEEDS.map(([v, l], i) => { const b = h("button", "b", l); b.title = v ? `${v}× real time (${i})` : "Pause (Space)"; b.onclick = () => setSpeed(v); $("speed").appendChild(b); return [v, b]; });
-function setSpeed(v) { if (!v) R.s.paused = !R.s.paused; else { R.s.paused = false; R.s.speed = v; } }
+function setSpeed(v) { if (!v) R.s.paused = !R.s.paused; else { R.s.paused = false; R.s.speed = v; if (window.Prefs) Prefs.set("speed", v); } }
 $("restart").onclick = () => start();
 $("scen").onchange = () => start();
 $("scram").onclick = () => { R.trip("Manual trip"); sound.klaxon(); };
@@ -443,7 +444,7 @@ function buildPanel() {
   }
   if (tab === "faults") {
     let d = sec("Random faults");
-    ctl(d, "Frequency", seg([["off", "Off"], ["realistic", "Real"], ["frequent", "Often"], ["chaos", "Chaos"]], () => c.faultMode, (v) => (c.faultMode = v)));
+    ctl(d, "Frequency", seg([["off", "Off"], ["realistic", "Real"], ["frequent", "Often"], ["chaos", "Chaos"]], () => c.faultMode, (v) => { c.faultMode = v; if (window.Prefs) Prefs.set("faults", v); }));
     d.appendChild(h("p", "note", "Real: plant-like rates (a few events a year, so mostly calm). Often: one every ~15 min. Chaos: every ~2 min. Valves and pumps also fail on demand more often at higher settings."));
     const grp = (title, items) => { const g = sec(title); g.appendChild(wrap(...items.map(([k, l, cls]) => btn(l, () => R.fault(k), cls || "warn")))); };
     grp("Coolant leaks", [["sbloca", "Small leak (instrument line)"], ["sbloca2", "10 cm LOCA"], ["dvi", "DVI line break"], ["hlbreak", "Hot leg break"], ["lbloca", "Large-break LOCA", "bad"], ["psvleak", "Safety valve sticks open"], ["sgtr1", "SG tube rupture"], ["sgtr5", "6 tubes rupture", "bad"]]);
@@ -691,7 +692,8 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-start("full|boc");
+// The scenario you picked last time, if it still exists
+{ const saved = window.Prefs && Prefs.get("i:scen"); start([...$("scen").options].some((o) => o.value === saved) ? saved : "full|boc"); }
 requestAnimationFrame((t) => { last = t; frame(t); gwLoad.done(); });
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;

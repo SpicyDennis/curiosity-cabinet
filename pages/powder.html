@@ -401,8 +401,13 @@
   const groups = [...new Set(MATS.map((m) => m[5]))];
   $("mats").innerHTML = groups.map((gr) => `<span class="grp">${gr}</span>` + MATS.filter((m) => m[5] === gr).map(([id, n, k, c]) =>
     `<button class="mat ${id === cur ? "on" : ""}" data-id="${id}"><i style="background:${id === E ? "transparent;border:1px dashed #888" : rgb(c)}"></i>${n} <kbd>${k}</kbd></button>`).join("")).join("");
-  function choose(id) { cur = id; document.querySelectorAll(".mat").forEach((b) => b.classList.toggle("on", +b.dataset.id === id)); }
-  function setTool(t) { tool = t; $("toolPour").classList.toggle("on", t === "pour"); $("toolSpout").classList.toggle("on", t === "spout"); }
+  function choose(id) { cur = id; document.querySelectorAll(".mat").forEach((b) => b.classList.toggle("on", +b.dataset.id === id)); if (window.Prefs) Prefs.set("mat", id); }
+  function setTool(t) { tool = t; $("toolPour").classList.toggle("on", t === "pour"); $("toolSpout").classList.toggle("on", t === "spout"); if (window.Prefs) Prefs.set("tool", t); }
+  if (window.Prefs) {
+    const m = Prefs.get("mat"), t = Prefs.get("tool");
+    if (Prefs.has("mat") && document.querySelector(`.mat[data-id="${m}"]`)) choose(m);
+    if (t === "pour" || t === "spout") setTool(t);
+  }
   $("mats").addEventListener("click", (e) => { const b = e.target.closest(".mat"); if (b) choose(+b.dataset.id); });
   $("toolPour").onclick = () => setTool("pour");
   $("toolSpout").onclick = () => setTool("spout");

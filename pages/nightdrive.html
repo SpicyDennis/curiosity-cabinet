@@ -211,7 +211,8 @@
 
   $("go").onclick = () => { $("go").remove(); $("logo").classList.add("gone"); startAudio(); $("mute").textContent = "Sound off"; $("mute").classList.add("on"); targetSpeed = 1.6; };
   $("mute").onclick = () => { if (audio.on) { stopAudio(); $("mute").textContent = "Sound on"; $("mute").classList.remove("on"); } else { startAudio(); $("mute").textContent = "Sound off"; $("mute").classList.add("on"); } };
-  $("pal").onclick = () => { palI = (palI + 1) % PALS.length; pal = PALS[palI]; document.body.style.setProperty("--accent", pal.grid); };
+  $("pal").onclick = () => { palI = (palI + 1) % PALS.length; pal = PALS[palI]; document.body.style.setProperty("--accent", pal.grid); if (window.Prefs) Prefs.set("palette", palI); };
+  if (window.Prefs) { const i = Prefs.get("palette"); if (Number.isInteger(i) && i > 0 && i < PALS.length) { palI = i; pal = PALS[i]; document.body.style.setProperty("--accent", pal.grid); } }
   window.addEventListener("keydown", (e) => { if (e.key.startsWith("Arrow")) { keys[e.key] = true; e.preventDefault(); } });
   window.addEventListener("keyup", (e) => (keys[e.key] = false));
   cv.addEventListener("pointermove", (e) => { const r = cv.getBoundingClientRect(); targetX = ((e.clientX - r.left) / r.width - 0.5) * 2; });

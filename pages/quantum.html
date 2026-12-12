@@ -148,6 +148,22 @@
   }
   function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
 
+  // ---------- saved settings ----------
+  // Each control is kept under its tab and label (Prefs, from site.js) and restored the first time
+  // that tab's panel is built on a visit.
+  let keyCount = {};
+  const restored = new Set();
+  function remember(label, apply) {
+    const P = window.Prefs;
+    if (!P) return Object.assign(() => {}, { sync() {} });
+    const base = "q:" + (cur ? cur.id : "") + "|" + String(label || "").replace(/<[^>]*>/g, "").trim();
+    const n = keyCount[base] = (keyCount[base] || 0) + 1, k = n > 1 ? base + "#" + n : base;
+    if (!restored.has(k)) { restored.add(k); if (P.has(k)) { const v = P.get(k), mod = cur; setTimeout(() => { if (cur === mod) apply(v); }, 0); } }
+    const save = (v) => P.set(k, v);
+    save.sync = (v) => { if (P.has(k)) P.set(k, v); };
+    return save;
+  }
+
   // ---------- control-panel builders ----------
   const UI = {
     box(parent, label) {
@@ -159,24 +175,27 @@
       const d = UI.box(parent, label), s = el("div", "seg"); d.append(s);
       let btns = [];
       const set = (v) => { val = v; btns.forEach((b) => b.classList.toggle("on", b._v === v)); };
+      const save = remember(label, (v) => { const b = btns.find((x) => String(x._v) === String(v)); if (b) { set(b._v); cb(b._v); } });
       const build = (o) => {
         s.innerHTML = "";
-        btns = o.map(([v, t, title]) => { const b = el("button"); b.innerHTML = t; b._v = v; if (title) b.title = title; b.onclick = () => { set(v); cb(v); }; s.append(b); return b; });
+        btns = o.map(([v, t, title]) => { const b = el("button"); b.innerHTML = t; b._v = v; if (title) b.title = title; b.onclick = () => { set(v); cb(v); save(v); }; s.append(b); return b; });
         set(val);
       };
-      build(opts); return { set, build, el: d };
+      build(opts); return { set(v) { set(v); save.sync(v); }, build, el: d };
     },
     slider(parent, label, min, max, step, val, fmt, cb) {
       const d = UI.box(parent, label), v = d.querySelector(".val"), r = el("input");
       r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = val;
       const show = () => { v.textContent = fmt(+r.value); };
-      r.oninput = () => { show(); cb(+r.value); }; show(); d.append(r);
-      return { set(x) { r.value = x; show(); }, el: d };
+      const save = remember(label, (x) => { r.value = x; show(); cb(+r.value); });
+      r.oninput = () => { show(); cb(+r.value); save(+r.value); }; show(); d.append(r);
+      return { set(x) { r.value = x; show(); save.sync(+r.value); }, el: d };
     },
     toggle(parent, label, val, cb) {
       const l = el("label", "tog"), c = el("input"); c.type = "checkbox"; c.checked = val;
-      c.onchange = () => cb(c.checked); l.append(c, document.createTextNode(label)); parent.append(l);
-      return { set(x) { c.checked = x; } };
+      const save = remember(label, (x) => { c.checked = !!x; cb(c.checked); });
+      c.onchange = () => { cb(c.checked); save(c.checked); }; l.append(c, document.createTextNode(label)); parent.append(l);
+      return { set(x) { c.checked = x; save.sync(!!x); } };
     },
     buttons(parent, list) {
       const d = UI.box(parent); d.classList.add("seg");
@@ -1320,7 +1339,8 @@
   }
   function show(id) {
     const m = MODS.find((x) => x.id === id) || MODS[0];
-    cur = m;
+    cur = m; keyCount = {};
+    if (window.Prefs) Prefs.set("tab", m.id);
     [...tabs.children].forEach((b) => b.classList.toggle("on", b.dataset.id === m.id));
     panel.innerHTML = `<h2>${m.title}</h2><div class="lede">${m.lede}</div><div id="ctls"></div><div class="weird">${m.weird}</div>`;
     $("html").style.display = m.html ? "block" : "none"; cv.style.display = m.html ? "none" : "block";
@@ -1346,7 +1366,7 @@
     if (cur && cur.frame && !cur.html && W > 1) cur.frame(dt);
     requestAnimationFrame(loop);
   }
-  show(location.hash.slice(1));
+  show(location.hash.slice(1) || (window.Prefs && Prefs.get("tab")) || "");
   requestAnimationFrame(loop);
 })();
 </script>

@@ -25,6 +25,9 @@
     burst: "air", hob: 0, delivery: "plane", windDeg: 90, windKmh: 24, humid: true, flash: "real", sound: true,
     quality: "medium", autoSlow: true,
   };
+  // Your last settings come back on the next visit; a shared link (#...) wins over them.
+  if (window.Prefs) Prefs.auto = false;
+  const savePrefs = window.Prefs ? Prefs.state(S) : () => {};
   let fx = null;          // effects for the current settings
   let shot = null;        // the last detonation: { fx, cas, lat, lon, events }
   let t = 0, tPrev = 0, playing = false, speed = 1, dirty = true;
@@ -80,7 +83,7 @@
   $("windSpd").addEventListener("input", (e) => { S.windKmh = +e.target.value; syncUI(); changed(); });
   $("humid").addEventListener("change", (e) => { S.humid = e.target.checked; changed(); });
   $("sound").addEventListener("change", (e) => { S.sound = e.target.checked; saveHash(); });
-  $("autoSlow").addEventListener("change", (e) => { S.autoSlow = e.target.checked; });
+  $("autoSlow").addEventListener("change", (e) => { S.autoSlow = e.target.checked; savePrefs(); });
   $("quality").addEventListener("change", (e) => { S.quality = e.target.value; saveHash(); if (THREE) { rebuildScene(); if (shot) detonate(true); } });
 
   function syncUI() {
@@ -116,6 +119,7 @@
       ...(S.preset >= 0 ? { p: S.preset } : {}), ...(S.quality !== "medium" ? { q: S.quality } : {}),
     });
     history.replaceState(null, "", "#" + q.toString());
+    savePrefs();
   }
   function loadHash() {
     const q = new URLSearchParams(location.hash.slice(1));

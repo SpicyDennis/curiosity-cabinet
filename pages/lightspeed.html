@@ -174,7 +174,9 @@
     if (e.target.id === "restart") { sec = 0; nextIdx = 0; return; }
     const v = +e.target.dataset.v; if (!v) return; speed = v;
     [...$("speeds").children].forEach((b) => b.classList.toggle("on", b === e.target));
+    if (window.Prefs) Prefs.set("speed", v);
   });
+  { const v = window.Prefs && Prefs.get("speed"); const b = v && [...$("speeds").children].find((x) => +x.dataset.v === v); if (b) b.click(); }
   window.addEventListener("resize", resize);
   resize(); requestAnimationFrame(frame);
 })();

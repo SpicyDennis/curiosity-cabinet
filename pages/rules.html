@@ -104,7 +104,7 @@
       + (p ? `<span class="why">${p[1]}</span>` : "");
   }
 
-  function setRule(r) { rule = r; drawTiles(); restart(); }
+  function setRule(r) { rule = r; if (window.Prefs) Prefs.set("rule", r); drawTiles(); restart(); }
 
   function resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -148,12 +148,14 @@
     if (t) setRule(rule ^ (1 << +t.dataset.k));
   });
   $("presets").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setRule(+b.dataset.r); });
-  $("single").addEventListener("click", () => { seed = "single"; restart(); });
-  $("random").addEventListener("click", () => { seed = "random"; restart(); });
+  $("single").addEventListener("click", () => { seed = "single"; if (window.Prefs) Prefs.set("seed", seed); restart(); });
+  $("random").addEventListener("click", () => { seed = "random"; if (window.Prefs) Prefs.set("seed", seed); restart(); });
   $("dice").addEventListener("click", () => setRule((Math.random() * 256) | 0));
   $("cell").addEventListener("input", restart);
   $("pause").addEventListener("click", () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; });
 
+  // Your last rule comes back; a link with ?rule= wins.
+  if (window.Prefs) { const r = Prefs.get("rule"); if (Number.isInteger(r) && r >= 0 && r < 256) rule = r; if (["single", "random"].includes(Prefs.get("seed"))) seed = Prefs.get("seed"); }
   const q = +new URLSearchParams(location.search).get("rule");
   if (q >= 0 && q < 256 && location.search.includes("rule")) rule = q | 0;
   drawTiles();

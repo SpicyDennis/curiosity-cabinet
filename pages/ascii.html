@@ -181,7 +181,7 @@
   const so = UI.section(panel, "Source");
   const file = UI.el("input", "file"); file.type = "file"; file.accept = "image/*"; so.appendChild(file);
   file.onchange = () => loadPhoto(file.files[0]);
-  const srcCh = UI.choice(so, { options: ["Orb", "Plasma", "Photo", "Camera"], value: S.source, onPick: (v) => {
+  const srcCh = UI.choice(so, { save: false, options: ["Orb", "Plasma", "Photo", "Camera"], value: S.source, onPick: (v) => {
     if (v === "Photo") { if (img) setSource("Photo"); else { srcCh.set(S.source); file.click(); } }
     else if (v === "Camera") { srcCh.set(S.source); camera(); }
     else setSource(v);
