@@ -24,6 +24,67 @@ window.BAL = window.BAL || {};
   // Impact view
   // ---------------------------------------------------------------------------
   let offCanvas = null, offCtx = null, img = null, buf = null;
+  // Radius of the temporary cavity at one point of the track, `age` seconds after the bullet passed:
+  // it opens to its widest in about a millisecond, collapses, then pulses a few times, smaller each time.
+  function cavR(rmax, age) {
+    const Tc = 0.002 + rmax * 0.05, ph = age / Tc;
+    if (ph <= 0) return 0;
+    if (ph < 1) return rmax * Math.sin(PI * ph);
+    if (ph < 5) return rmax * 0.35 * Math.exp(-(ph - 1) * 0.9) * Math.abs(Math.sin(PI * (ph - 1) / 0.7));
+    return 0;
+  }
+  // Tissue is close to incompressible, so in the slice the ring that was at distance r from the track
+  // is pushed out to sqrt(r^2 + R^2) while the cavity is R wide. Each pixel shows the tissue that has
+  // moved to it; organs bulge and shift with the surge, and the hole itself is drawn dark.
+  let wM = null, wX = null, wY = null;
+  function warpCavity(imp, buf, t, mode, showCav) {
+    const W = imp.W, H = imp.H, N = W * H, cs = imp.cs, cav = imp.s.p.cav, mat = imp.mat;
+    const { SOFT, HARD } = B.LUT;
+    if (!wM || wM.length !== N) { wM = new Float32Array(N); wX = new Float32Array(N); wY = new Float32Array(N); }
+    const act = [];
+    let bx0 = W, by0 = H, bx1 = -1, by1 = -1;
+    for (let k = 0; k < cav.length; k += 4) {
+      const R = cavR(cav[k + 2], t - cav[k + 3]) / cs;
+      if (R < 0.6) continue;
+      const cx = cav[k], cy = cav[k + 1], reach = R * 3 + 2;
+      act.push(cx, cy, R);
+      bx0 = Math.min(bx0, cx - reach); by0 = Math.min(by0, cy - reach); bx1 = Math.max(bx1, cx + reach); by1 = Math.max(by1, cy + reach);
+    }
+    if (!act.length) return;
+    bx0 = Math.max(0, Math.floor(bx0)); by0 = Math.max(0, Math.floor(by0)); bx1 = Math.min(W - 1, Math.ceil(bx1)); by1 = Math.min(H - 1, Math.ceil(by1));
+    if (bx1 < bx0 || by1 < by0) return;
+    for (let y = by0; y <= by1; y++) wM.fill(0, y * W + bx0, y * W + bx1 + 1);
+    for (let k = 0; k < act.length; k += 3) {
+      const cx = act[k], cy = act[k + 1], R = act[k + 2], R2 = R * R, reach = R * 3 + 2;
+      const x0 = Math.max(bx0, Math.floor(cx - reach)), x1 = Math.min(bx1, Math.ceil(cx + reach)), y0 = Math.max(by0, Math.floor(cy - reach)), y1 = Math.min(by1, Math.ceil(cy + reach));
+      for (let y = y0; y <= y1; y++) {
+        const dy = y + 0.5 - cy;
+        for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
+          const dx = x + 0.5 - cx, r2 = dx * dx + dy * dy;
+          if (r2 <= R2) { wM[i] = 1e9; continue; }
+          const r = Math.sqrt(r2), u = r - Math.sqrt(r2 - R2);
+          if (u > wM[i]) { wM[i] = u; wX[i] = dx / r * u; wY[i] = dy / r * u; }
+        }
+      }
+    }
+    const bw = bx1 - bx0 + 1, src = new Uint32Array(bw * (by1 - by0 + 1));
+    for (let y = by0; y <= by1; y++) src.set(buf.subarray(y * W + bx0, y * W + bx1 + 1), (y - by0) * bw);
+    const hole = mode === "xray" ? (showCav ? 0xff5a3a28 : 0xff202020) : mode === "thermal" ? 0xff200a06 : (showCav ? 0xff0a0406 : 0xff120a0a);
+    for (let y = by0; y <= by1; y++) {
+      for (let x = bx0, i = y * W + bx0; x <= bx1; x++, i++) {
+        const u = wM[i];
+        if (u < 0.3) continue;
+        const m = mat[i];
+        if (HARD[m]) continue;
+        if (u >= 1e9) { if (SOFT[m]) buf[i] = hole; continue; }
+        const sx = Math.round(x - wX[i]), sy = Math.round(y - wY[i]);
+        if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
+        const si = sy * W + sx, ms = mat[si];
+        if (HARD[ms] || !(SOFT[m] || SOFT[ms])) continue;
+        buf[i] = sx >= bx0 && sx <= bx1 && sy >= by0 && sy <= by1 ? src[(sy - by0) * bw + (sx - bx0)] : buf[si];
+      }
+    }
+  }
   B.drawImpact = function (ctx, imp, view, cw, ch) {
     const W = imp.W, H = imp.H, N = W * H;
     if (!offCanvas || offCanvas.width !== W || offCanvas.height !== H) { offCanvas = document.createElement("canvas"); offCanvas.width = W; offCanvas.height = H; offCtx = offCanvas.getContext("2d"); img = offCtx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); }
@@ -84,6 +145,8 @@ window.BAL = window.BAL || {};
         buf[i] = pack(clamp(r, 0, 255) | 0, clamp(g, 0, 255) | 0, clamp(b, 0, 255) | 0);
       }
     }
+    // the temporary cavity pushes soft tissue aside and lets it swing back
+    if (imp.s.p && imp.s.p.cav && imp.s.p.cav.length) warpCavity(imp, buf, t, mode, view.cavity);
     // slow, cell-sized particles go straight into the buffer
     const K = B.PK, np = imp.np;
     for (let p = 0; p < np; p++) {
@@ -116,7 +179,7 @@ window.BAL = window.BAL || {};
 
     ctx.save();
     // temporary cavity (soft tissue / gel)
-    if (view.cavity && p.cav.length) {
+    if (false) { // replaced by warpCavity
       ctx.fillStyle = xr ? "rgba(90,220,255,0.18)" : "rgba(10,4,6,0.55)";
       ctx.beginPath();
       for (let k = 0; k < p.cav.length; k += 4) {
@@ -151,7 +214,7 @@ window.BAL = window.BAL || {};
       ctx.beginPath(); ctx.moveTo(tx(cx - w.uy * L), ty(cy + w.ux * L)); ctx.lineTo(tx(cx + w.uy * L), ty(cy - w.ux * L)); ctx.stroke();
     }
     // fast particles
-    const groups = [[K.SPARK, "#ffe9a8", 1.2], [K.FIRE, "#ff8a2a", 2.2], [K.FRAG, xr ? "#ffffff" : "#ffd27a", 1.8], [K.SPALL, xr ? "#ffb050" : "#ffb060", 1.8], [K.JET, "#fff6d8", 2], [K.PELLET, xr ? "#ffffff" : "#c9c9d2", 2], [K.ERA, "#ffcf5a", 2.6], [K.PLASMA, "#bfe6ff", 2.4]];
+    const groups = [[K.SPARK, "#ffe9a8", 1.2], [K.FIRE, "#ff8a2a", 2.2], [K.FRAG, xr ? "#ffffff" : "#ffd27a", 1.8], [K.SPALL, xr ? "#ffb050" : "#ffb060", 1.8], [K.JET, "#fff6d8", 2], [K.PELLET, xr ? "#ffffff" : "#c9c9d2", 2], [K.ERA, "#ffcf5a", 2.6], [K.PLASMA, "#bfe6ff", 2.4], [K.BLOOD, xr ? "#d0d0d0" : "#a8121e", 1.5]];
     for (const [kk, col, sz] of groups) {
       ctx.fillStyle = col; ctx.beginPath();
       let any = false;
@@ -224,6 +287,9 @@ window.BAL = window.BAL || {};
     for (let k = 0; k < lm.length; k++) box(lm[k], pre[k], Math.min(pre[k + 1], 1e7), la, lb);
     for (const o of imp.objs) {
       if (o.s === "r") box(o.m, o.d0, o.d1, o.l0, o.l1);
+      else if (o.s === "p") continue;
+      else if (o.s === "k") { const a = P(o.d0, o.l0), b = P(o.d1, o.l1); ctx.strokeStyle = col(o.m); ctx.lineWidth = Math.max(1, 2 * o.r / cs * sc); ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+      else if (o.s === "e") { const c = P(o.dc, o.lc), a = P(o.dc + o.ad * o.ra, o.lc + o.al * o.ra); ctx.fillStyle = col(o.m); ctx.beginPath(); ctx.ellipse(c[0], c[1], Math.max(0.5, o.ra / cs * sc), Math.max(0.5, o.rb / cs * sc), Math.atan2(a[1] - c[1], a[0] - c[0]), 0, 2 * PI); ctx.fill(); }
       else { const c = P(o.dc, o.lc); ctx.fillStyle = col(o.m); ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(0.5, o.r / cs * sc), 0, 2 * PI); ctx.fill(); }
     }
   }

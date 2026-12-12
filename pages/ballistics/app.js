@@ -452,14 +452,37 @@
       ["Cell size", B.fmtLen(imp.cs)],
     ];
     const sm = imp.summary();
+    const people = new Set((imp.people || []).map((p) => p.name));
     const tags = sm.tags.filter((t) => t.cells > 0).map((t) => {
       const dmg = t.hit + t.burned, frac = Math.min(1, dmg / t.cells);
       const st = t.inj > 0 || t.hit > 0 ? (t.ammoW && s.cook && Object.values(s.cook).some((c) => c.done) ? "detonated" : frac > 0.5 ? "destroyed" : frac > 0.05 ? "badly damaged" : t.inj ? "injured" : "hit") : t.burned ? "burning" : "untouched";
       const cls = st === "untouched" ? "ok" : st === "hit" || st === "injured" ? "warn" : "bad";
       return `<li class="${cls}"><span>${t.name}</span><b>${st}</b></li>`;
     });
-    const uniq = [...new Map(tags.map((x) => [x, x])).values()];
-    return `<h3>Impact</h3>${kv(list)}${projHud()}${uniq.length ? `<h3>Damage</h3><ul class="bx-tags">${uniq.join("")}</ul>` : ""}`;
+    const uniq = [...new Map(tags.map((x) => [x, x])).values()].filter((x) => !people.has(x.replace(/^.*<span>(.*?)<\/span>.*$/, "$1")));
+    return `<h3>Impact</h3>${kv(list)}${projHud()}${casualties()}${uniq.length ? `<h3>Damage</h3><ul class="bx-tags">${uniq.join("")}</ul>` : ""}`;
+  }
+  // People: what state each one is in, the blood they have lost, and what was hit
+  function casualties() {
+    const bodies = imp.s.bodies || [], ppl = imp.people || [];
+    if (!bodies.length) return "";
+    const hurt = bodies.map((b, k) => [b, ppl[k]]).filter(([b]) => b.st !== "Unhurt");
+    if (!hurt.length) return `<h3>People</h3><p>${bodies.length === 1 ? ppl[0].name + ": unhurt" : bodies.length + " people, all unhurt"}</p>`;
+    const L = (v) => v < 0.1 ? Math.round(v * 1000) + " mL" : B.sig(v, 2) + " L";
+    const rows = hurt.slice(0, 6).map(([b, pe]) => {
+      const cls = b.dead || /Unconscious|Killed|destroyed|Paralysed/.test(b.st) ? "bad" : /Wounded|Bleeding|shock|Knocked/i.test(b.st) ? "warn" : "ok";
+      const lost = b.lost / pe.blood0;
+      const info = [
+        ["Blood lost", `${L(b.lost)} of ${B.sig(pe.blood0, 2)} L (${Math.round(lost * 100)}%)`],
+        b.rate > 1e-5 ? ["Bleeding", B.sig(b.rate * 60, 2) + " L/min"] : null,
+        b.hit.length ? ["Hit", b.hit.slice(0, 4).map(([n, f]) => `${n.toLowerCase()} ${f >= 0.995 ? "destroyed" : Math.max(1, Math.round(f * 100)) + "%"}`).join(", ")] : null,
+        !b.dead && b.fatal > 0 && b.fatal < 3600 ? ["Without treatment", "half the blood gone in ~" + B.fmtTime(b.fatal)] : null,
+        b.rag ? ["Body", b.rag.sleep ? "lying still" : "falling limp"] : null,
+      ];
+      return `<li class="${cls}"><span>${pe.name}</span><b>${b.st}</b></li>${kv(info)}`;
+    });
+    const more = hurt.length > 6 ? `<p>and ${hurt.length - 6} more hurt</p>` : "";
+    return `<h3>Casualties</h3><ul class="bx-tags">${rows.join("")}</ul>${more}`;
   }
   // What the impact did to the projectile itself
   function projHud() {

@@ -3,7 +3,8 @@
 // penetration budgets, ricochet, spall, fragmentation, HEAT jets, ERA, HESH, blast waves with
 // ray-cast shadowing, hypervelocity craters, fire and ammunition cook-off, heat conduction with
 // melting, flowing and re-freezing melt, boiling water and a stopped round cooling, and gravity on
-// broken structure (loose chunks fall as rigid pieces, rubble slides and piles up). The grid size is
+// broken structure (loose chunks fall as rigid pieces, rubble slides and piles up), and people:
+// organs, bleeding, injuries that put them down, and a jointed skeleton they fall limp on. The grid size is
 // chosen per shot. Deterministic, so it can rewind: snapshots (the first full, the rest only the cells
 // that changed) every few frames, then re-simulate forward to any frame.
 window.BAL = window.BAL || {};
@@ -32,7 +33,13 @@ window.BAL = window.BAL || {};
     water: [0.6, 4186, 0, 0, 373, 1], fuel: [0.15, 2000, 0, 0, 0, 1, 520], ammo: [0.3, 1500, 0, 0, 0, 0, 450], engine: [30, 500, 1650, 2.7e5, 3100, 1],
     elec: [1, 900, 0, 0, 0, 0, 650], foam: [0.04, 1400, 0, 0, 0, 0, 520], plastic: [0.2, 1500, 450, 2e5, 0, 0.15, 700], rubble: [0.5, 850, 1500, 4e5, 0, 0.05],
     ice: [2.2, 2100, 273, 3.34e5, 0, 1],
+    skin: [0.37, 3400], fat: [0.2, 2300], muscle: [0.5, 3500], brain: [0.5, 3600], cord: [0.5, 3600], heart: [0.5, 3600],
+    liver: [0.5, 3500], kidney: [0.5, 3600], gut: [0.5, 3500], vessel: [0.5, 3600], blood: [0.5, 3600, 0, 0, 0, 1],
   };
+  // How fast each tissue bleeds per square metre of damaged slice (litres per second): a cut aorta
+  // empties a person in a minute or two, a wound through muscle alone oozes and clots.
+  const BLEEDK = new Float32Array(MAT.length);
+  for (const [k, v] of Object.entries({ vessel: 300, heart: 60, liver: 12, kidney: 15, lung: 6, brain: 4, cord: 2, muscle: 0.6, skin: 0.3, fat: 0.15, gut: 1, bone: 1, tissue: 0.8 })) if (B.MID[k] != null) BLEEDK[B.MID[k]] = v;
   const KC = new Float32Array(NM), CV = new Float32Array(NM), TM = new Float32Array(NM), CPL = new Float32Array(NM), TB = new Float32Array(NM), FLOW = new Float32Array(NM), IGNT = new Float32Array(NM), LIQ = new Uint8Array(NM);
   MAT.forEach((m, i) => {
     const t = THERM[m.key] || [1, 1000];
@@ -49,7 +56,37 @@ window.BAL = window.BAL || {};
   const dispT = (t) => t <= TA ? 0 : DISP[Math.min(1023, ((t - TA) / 3) | 0)];
 
   const F_PATH = 1, F_CHAR = 2, F_SPALL = 4, F_CRACK = 8, F_BURN = 16, F_BRUISE = 32, F_MELT = 64, F_BLAST = 128;
-  const K = { DEBRIS: 1, FRAG: 2, SPALL: 3, FIRE: 4, SMOKE: 5, JET: 6, PELLET: 7, SPARK: 8, ERA: 9, EJECTA: 10, PLASMA: 11 };
+  const K = { DEBRIS: 1, FRAG: 2, SPALL: 3, FIRE: 4, SMOKE: 5, JET: 6, PELLET: 7, SPARK: 8, ERA: 9, EJECTA: 10, PLASMA: 11, BLOOD: 12 };
+  // The jointed skeleton of a person: points, segments [from, to] (matching the body builder's
+  // segment numbers 1..7), the order segments are drawn in, and the joints with their limits:
+  // [parent from, parent to, child from, child to, min flex, max flex, straight angle, name]
+  const RAG_PTS = ["headC", "neck", "waist", "hip", "shoulder", "elbow", "wrist", "knee", "ankle"];
+  const RAG_SEG = [[1, 0], [2, 1], [3, 2], [4, 5], [5, 6], [3, 7], [7, 8]];
+  const RAG_ORDER = [1, 2, 0, 5, 6, 3, 4];
+  const RAG_JOINTS = [
+    [2, 1, 1, 0, -0.8, 1.0, 0, "neck"], [3, 2, 2, 1, -0.4, 1.2, 0, "waist"], [3, 2, 3, 7, -0.5, 2.3, Math.PI, "hip"],
+    [3, 7, 7, 8, 0, 2.5, 0, "knee"], [2, 1, 4, 5, -1.0, 3.0, Math.PI, "shoulder"], [4, 5, 5, 6, 0, 2.6, 0, "elbow"],
+  ];
+  const RING = []; for (let d = 0; d < 8; d++) RING.push(Math.cos(d * Math.PI / 4), Math.sin(d * Math.PI / 4));
+  // Point-in-object tests and extents [dmin, dmax, lmin, lmax] for rectangles, circles, capsules, ellipses
+  function objIn(o, d, l) {
+    if (o.s === "r") return d >= o.d0 && d < o.d1 && l >= o.l0 && l < o.l1;
+    if (o.s === "c") { const a = d - o.dc, b = l - o.lc; return a * a + b * b < o.r * o.r; }
+    if (o.s === "k") {
+      const vx = o.d1 - o.d0, vy = o.l1 - o.l0, wx = d - o.d0, wy = l - o.l0, L2 = vx * vx + vy * vy;
+      let t = L2 > 0 ? (wx * vx + wy * vy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = wx - vx * t, ey = wy - vy * t; return ex * ex + ey * ey < o.r * o.r;
+    }
+    if (o.s === "e") { const a = d - o.dc, b = l - o.lc, u = a * o.ad + b * o.al, v = -a * o.al + b * o.ad; return u * u / (o.ra * o.ra) + v * v / (o.rb * o.rb) < 1; }
+    return false;
+  }
+  function objExt(o) {
+    if (o.s === "r") return [o.d0, o.d1, o.l0, o.l1];
+    if (o.s === "k") return [Math.min(o.d0, o.d1) - o.r, Math.max(o.d0, o.d1) + o.r, Math.min(o.l0, o.l1) - o.r, Math.max(o.l0, o.l1) + o.r];
+    const R = o.s === "e" ? Math.max(o.ra, o.rb) : o.r || 0;
+    return [o.dc - R, o.dc + R, o.lc - R, o.lc + R];
+  }
+  B.objIn = objIn; B.objExt = objExt;
   B.PK = K;
   // Stress a target face puts on a projectile nose (Pa), before the ½ρv² ram term: roughly its dynamic
   // indentation resistance. Ceramics and face-hardened steel are far harder than their RHA rating suggests,
@@ -136,6 +173,8 @@ window.BAL = window.BAL || {};
       // gravity: cells the structure hangs from, the falling chunk each cell belongs to (0 = none),
       // and scratch space for flood fills
       this.anch = new Uint8Array(N); this.fid = new Uint16Array(N);
+      // which person a cell belongs to (0 = none) and which segment of their skeleton
+      this.pid = new Uint8Array(N); this.seg = new Uint8Array(N);
       this.mark = new Uint32Array(N); this.markN = 0; this.q = new Int32Array(N);
       this.fcells = {};
       this.base = null;
@@ -170,7 +209,9 @@ window.BAL = window.BAL || {};
       if (sc.opts.era && tg.era) {
         const add = B.ERA_LAYERS.reduce((a, l) => a + l[1], 0);
         layers = B.ERA_LAYERS.map((l) => [l[0], l[1]]).concat(layers);
-        objects = objects.map((o) => o.s === "r" ? Object.assign({}, o, { d0: o.d0 + add, d1: o.d1 + add }) : Object.assign({}, o, { dc: o.dc + add }));
+        objects = objects.map((o) => o.s === "r" || o.s === "k" ? Object.assign({}, o, { d0: o.d0 + add, d1: o.d1 + add })
+          : o.s === "p" ? Object.assign({}, o, { J: Object.fromEntries(Object.entries(o.J).map(([q, v]) => [q, [v[0] + add, v[1]]])) })
+          : Object.assign({}, o, { dc: o.dc + add }));
       }
       this.layers = layers;
       const pre = [0];
@@ -221,12 +262,13 @@ window.BAL = window.BAL || {};
       let span = Math.max(reach * 1.25, projLen * 3, (r.d || 0.01) * 24, 0.06);
       if (mode === "prox") span = Math.max(span, (r.hob || 7) * 2.6);
       if (sc.pellets) span = Math.max(span, Math.min(sc.pellets.R * 2.4, 40));
+      if (tg.view) span = Math.max(span, tg.view); // whole-body targets show the whole body
       span *= sc.opts.zoom || 1;
       const cs = span / (W * 0.8);
       this.cs = cs; s.cs = cs;
       // Impact point (grid cells)
       let Px, Py;
-      if (tg.kind === "side") { Px = W * 0.2; Py = H * 0.5 - (dir[1] / Math.max(dir[0], 0.2)) * W * 0.05; }
+      if (tg.kind === "side") { Px = W * 0.2; Py = H * (tg.py || 0.5) - (dir[1] / Math.max(dir[0], 0.2)) * W * 0.05; }
       else { Px = W * 0.5 - (crater ? 0 : dir[0] / Math.max(dir[1], 0.15) * H * 0.12); Py = H * (crater ? 0.32 : 0.34); }
       if (tg.kind === "area" && mode !== "crater") Py = H * 0.36;
       this.P = [Px, Py];
@@ -247,6 +289,12 @@ window.BAL = window.BAL || {};
       this.raster(objects, layers, sc.lateral || 0);
       this.thermSetup();
       this.supportSetup();
+      // people: limp bodies need cells small enough to make out a body (under 3 cm)
+      this.ragOK = this.cs < 0.03;
+      // the floor of a vehicle or room (a side view leaves it out): the bottom of the structure, when it is clear of the ground
+      this.floorL = tg.kind === "side" && geo.clip && (tg.ground == null || geo.clip[0] > tg.ground + 0.05) ? geo.clip[0] : null;
+      this.floorD = this.layerEnd[this.layerEnd.length - 1];
+      this.bodySetup();
       const PL = sc.planet;
       this.g = PL && PL.GM ? PL.GM / (PL.R * PL.R) : 9.81;
       this.after = Math.max(25, (sc.opts && sc.opts.after) || 25);
@@ -351,7 +399,7 @@ window.BAL = window.BAL || {};
     matAt(d, l) {
       for (let k = this.objs.length - 1; k >= 0; k--) {
         const o = this.objs[k];
-        if (o.s === "r" ? d >= o.d0 && d < o.d1 && l >= o.l0 && l < o.l1 : (d - o.dc) * (d - o.dc) + (l - o.lc) * (l - o.lc) < o.r2) return o.m;
+        if (objIn(o, d, l)) return o.m;
       }
       return this.layerMat(d, l);
     }
@@ -429,14 +477,16 @@ window.BAL = window.BAL || {};
       const pre = this.layerEnd, nl = layers.length;
       const lmat = layers.map((l) => MID[l[0]]);
       const tagNames = [], tagIdx = {};
+      const people = [], gpOf = {};
+      for (const o of objects) if (o.s === "p") { gpOf[o.pid] = people.length + 1; people.push({ name: o.name, H: o.H, Jdl: o.J, ex: o.ex, ey: o.ey, flex: o.flex }); }
       const obs = objects.map((o) => {
         let t = 0;
         if (o.tag) { if (!(o.tag in tagIdx)) { tagIdx[o.tag] = tagNames.length + 1; tagNames.push({ name: o.tag, cells: 0, hit: 0, burned: 0, inj: 0, ammoW: o.ammoW || 0, vent: o.vent || 0 }); } t = tagIdx[o.tag]; }
-        return Object.assign({}, o, { m: MID[o.mat], t, r2: o.r ? o.r * o.r : 0 });
+        return Object.assign({}, o, { m: MID[o.mat], t, r2: o.r ? o.r * o.r : 0, gp: o.pid && o.s !== "p" ? gpOf[o.pid] || 0 : 0 });
       });
       this.hasAmmo = tagNames.some((t) => t.ammoW > 0);
-      const { mat, orig, hp, tag, heat, flag } = this;
-      hp.fill(255); heat.fill(0); flag.fill(0); tag.fill(0);
+      const { mat, orig, hp, tag, heat, flag, pid, seg } = this;
+      hp.fill(255); heat.fill(0); flag.fill(0); tag.fill(0); pid.fill(0); seg.fill(0);
       this.lmat = lmat; this.objs = obs;
       for (let gy = 0; gy < H; gy++) {
         const ry = (gy + 0.5 - Py) * cs;
@@ -448,7 +498,8 @@ window.BAL = window.BAL || {};
       // grid position of a (depth, lateral) point
       const toG = (d, l) => { const L = l - lateral; return [Px + (d * n[0] + L * lv[0]) / cs, Py + (d * n[1] + L * lv[1]) / cs]; };
       for (const o of obs) {
-        const pts = o.s === "r" ? [toG(o.d0, o.l0), toG(o.d1, o.l0), toG(o.d0, o.l1), toG(o.d1, o.l1)] : [toG(o.dc - o.r, o.lc - o.r), toG(o.dc + o.r, o.lc - o.r), toG(o.dc - o.r, o.lc + o.r), toG(o.dc + o.r, o.lc + o.r)];
+        if (o.s === "p") continue;
+        const ex = objExt(o), pts = [toG(ex[0], ex[2]), toG(ex[1], ex[2]), toG(ex[0], ex[3]), toG(ex[1], ex[3])];
         let x0 = W, y0 = H, x1 = -1, y1 = -1;
         for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
         x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(W - 1, Math.ceil(x1)); y1 = Math.min(H - 1, Math.ceil(y1));
@@ -457,10 +508,11 @@ window.BAL = window.BAL || {};
           for (let gx = x0; gx <= x1; gx++) {
             const rx = (gx + 0.5 - Px) * cs;
             const d = rx * n[0] + ry * n[1], l = rx * lv[0] + ry * lv[1] + lateral;
-            let inside;
-            if (o.s === "r") inside = d >= o.d0 && d < o.d1 && l >= o.l0 && l < o.l1;
-            else { const a = d - o.dc, b = l - o.lc; inside = a * a + b * b < o.r2; }
-            if (inside) { const i = gy * W + gx; mat[i] = o.m; tag[i] = o.t; }
+            if (objIn(o, d, l)) {
+              const i = gy * W + gx;
+              if (o.air && mat[i] && pid[i] !== o.gp) continue; // body parts only fill air (or the same body)
+              mat[i] = o.m; tag[i] = o.t; pid[i] = o.gp; seg[i] = o.gp ? o.seg || 0 : 0;
+            }
           }
         }
       }
@@ -471,6 +523,29 @@ window.BAL = window.BAL || {};
       for (let i = 0; i < N; i++) if (tag[i]) tagNames[tag[i] - 1].cells++;
       this.tags = tagNames;
       this.s.tags = tagNames.map((t) => ({ hit: 0, burned: 0, inj: 0 }));
+      // people: joints on the grid, which way their joints flex here, segment sizes, organ cell counts
+      const gdir = (v) => [v[0] * n[0] + v[1] * lv[0], v[0] * n[1] + v[1] * lv[1]];
+      for (let k = 0; k < people.length; k++) {
+        const pe = people[k], sz = pe.H / 1.75;
+        pe.G = {}; for (const q in pe.Jdl) pe.G[q] = toG(pe.Jdl[q][0], pe.Jdl[q][1]);
+        pe.gx = gdir(pe.ex); pe.gy = gdir(pe.ey);
+        pe.sgn = {};
+        for (const q in pe.flex) { const a = gdir(pe.flex[q][0]), b = gdir(pe.flex[q][1]); pe.sgn[q] = Math.sign(a[0] * b[1] - a[1] * b[0]) || 1; }
+        const G = RAG_PTS.map((q) => pe.G[q]), dist = (a, b) => Math.hypot(G[a][0] - G[b][0], G[a][1] - G[b][1]);
+        pe.links = RAG_SEG.map(([a, b]) => [a, b, dist(a, b)]).concat([[4, 1, dist(4, 1)], [4, 2, dist(4, 2)]]);
+        pe.R = [0.1, 0.12, 0.115, 0.046, 0.036, 0.078, 0.052].map((r) => r * sz / cs);
+        pe.init = new Float32Array(NM); pe.bb = [W, H, -1, -1];
+      }
+      if (people.length) {
+        for (let i = 0; i < N; i++) {
+          const p = pid[i]; if (!p) continue;
+          const pe = people[p - 1], x = i % W, y = (i / W) | 0;
+          pe.init[mat[i]]++;
+          const b = pe.bb; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y;
+        }
+        for (const pe of people) { const b = pe.bb; if (b[2] < 0) { pe.bb = [0, 0, -1, -1]; continue; } pe.bb = [Math.max(0, b[0] - 3), Math.max(0, b[1] - 3), Math.min(W - 1, b[2] + 3), Math.min(H - 1, b[3] + 3)]; }
+      }
+      this.people = people;
     }
 
     spawnPellets(sc, r, startBack) {
@@ -550,6 +625,8 @@ window.BAL = window.BAL || {};
       if ((x > 0 && this.flows(i - 1)) || (x < W - 1 && this.flows(i + 1)) || (y > 0 && this.flows(i - W)) || (y < H - 1 && this.flows(i + W))) this.wake(x, y);
       this.s.dirty = 1;
     }
+    // a body still falling, or bleeding at more than 0.1 L/min, keeps the aftermath running
+    bodyBusy() { const b = this.s.bodies; if (!b) return false; for (const x of b) if ((x.rag && !x.rag.sleep) || x.rate > 0.0017) return true; return false; }
     flows(j) { return this.isLiq(j) || (this.ph[j] & 8); }
 
     // ------------------------------------------------------------------ stepping
@@ -596,6 +673,10 @@ window.BAL = window.BAL || {};
           this.stepHeat();
           if (s.dirty && s.t - s.lastChk >= this.chkInt) this.checkSupport();
           if (s.nfall) this.stepFall();
+          if (this.people.length) {
+            if (s.t - s.lastBody >= 0.025) { this.bodyScan(s.t - s.lastBody); s.lastBody = s.t; }
+            for (let k = 0; k < this.people.length; k++) if (s.bodies[k].rag) this.stepRag(k);
+          }
           this.stepLiquid();
         }
       }
@@ -608,7 +689,7 @@ window.BAL = window.BAL || {};
         const lim = this.after;
         // late in a long aftermath, with only slow cooling left, heat takes 8x longer steps
         s.hk = s.t - s.slowStart > 25 && !pend && !this.np && !s.nfall && !s.flowing && !s.burning && !s.dirty && s.lbox[2] < 0 ? 8 : 1;
-        if (!pend && (!s.burning || s.t - s.slowStart > (lim > 25 ? lim : 12)) && this.np === 0 && !s.flowing && !s.molten && !s.nfall && !s.dirty && s.Thot < 373 && !s.pHot) s.done = true; // hot or moving things keep it running
+        if (!pend && (!s.burning || s.t - s.slowStart > (lim > 25 ? lim : 12)) && this.np === 0 && !s.flowing && !s.molten && !s.nfall && !s.dirty && s.Thot < 373 && !s.pHot && !this.bodyBusy()) s.done = true; // hot or moving things keep it running
         if (s.t - (s.slowStart || 0) > lim) s.done = true;
       }
     }
@@ -629,6 +710,9 @@ window.BAL = window.BAL || {};
       if (gx < 0 || gy < 0 || gx >= W || gy >= H) return;
       const i = gy * W + gx;
       const live = this.mat[i];
+      const inBody = live && this.pid[i] && SOFT[live] && !LIQ[live];
+      if (inBody && !p.inBody) { p.inBody = 1; this.bloodSpray(p, -1); }
+      else if (!live && p.inBody) { p.inBody = 0; this.bloodSpray(p, 1); }
       const m = live || ((this.flag[i] & F_PATH) && p.contact ? this.orig[i] : 0);
       if (m) {
         if (!p.contact) { p.contact = 1; if (this.onContact(p, i, m)) return; }
@@ -1008,6 +1092,7 @@ window.BAL = window.BAL || {};
       if (!m) return;
       const str = BL[m] * (0.2 + 0.8 * this.hp[i] / 255);
       if (SOFT[m] && this.tag[i] && p > 1e5) { if (!(this.flag[i] & F_BRUISE)) { this.flag[i] |= F_BRUISE; this.hitTag(i, 3); } }
+      if (this.pid[i] && p > 3e4) this.knockBody(this.pid[i] - 1, p, ux, uy);
       if (p > str) {
         this.removeCell(i, F_BLAST);
         if (this.rnd() < 0.2 && this.np < PMAX - 300) {
@@ -1123,7 +1208,7 @@ window.BAL = window.BAL || {};
         life[i] -= dt;
         let dead = life[i] <= 0;
         if (!dead) {
-          if (k === K.DEBRIS || k === K.EJECTA || k === K.SMOKE || k === K.FIRE) {
+          if (k === K.DEBRIS || k === K.EJECTA || k === K.SMOKE || k === K.FIRE || k === K.BLOOD) {
             if (k === K.SMOKE) { vy[i] -= 4 * dt; vx[i] *= 0.995; } else if (k === K.FIRE) { vy[i] -= 6 * dt; vx[i] *= Math.pow(0.02, dt); vy[i] *= Math.pow(0.02, dt); } else vy[i] += g * dt;
           }
           const nx = px[i] + vx[i] * dt / cs, ny = py[i] + vy[i] * dt / cs;
@@ -1147,6 +1232,10 @@ window.BAL = window.BAL || {};
                   if (k === K.JET || k === K.PELLET && this.sc.round.inc) this.heatCell(ci, 255);
                   dead = true;
                 }
+              } else if (k === K.BLOOD) {
+                const bi = ((py[i] | 0) * W + (px[i] | 0));
+                if (bi >= 0 && bi < N && !mat[bi]) this.putBlood(bi);
+                dead = true;
               } else if (k === K.EJECTA) {
                 const bi = ((py[i] | 0) * W + (px[i] | 0));
                 if (bi >= 0 && bi < N && !mat[bi] && pm[i]) { mat[bi] = MID.rubble; this.hp[bi] = 200; this.flag[bi] = 0; }
@@ -1554,7 +1643,7 @@ window.BAL = window.BAL || {};
     }
     // a cell carried out of the bottom of the view, into open air below
     dropOut(i) {
-      this.mat[i] = 0; this.hp[i] = 0; this.ph[i] = 0; this.mf[i] = 0; this.tag[i] = 0; this.fid[i] = 0; this.heat[i] = 0;
+      this.mat[i] = 0; this.hp[i] = 0; this.ph[i] = 0; this.mf[i] = 0; this.tag[i] = 0; this.fid[i] = 0; this.heat[i] = 0; this.pid[i] = 0; this.seg[i] = 0;
       this.T[i] = this.Tbase[i];
       if (!this.s.said.out) this.say("out", "Debris fell out of the bottom of the view");
     }
@@ -1565,7 +1654,7 @@ window.BAL = window.BAL || {};
     // object rests on its lowest cells. The grid is a 2D slice through the shot, so a narrow hole
     // punched by the projectile or fragments is a tunnel with material all round it in 3D: support
     // carries across it. Blasts, craters, melting and burning clear whole regions and break it.
-    solid(j) { return this.mat[j] && !this.fid[j] && !this.isLiq(j); }
+    solid(j) { return this.mat[j] && !this.fid[j] && !this.pid[j] && !this.isLiq(j); }
     supportSetup() {
       const { anch, q, mark } = this;
       anch.fill(0); this.fid.fill(0);
@@ -1595,7 +1684,8 @@ window.BAL = window.BAL || {};
       s.dirty = 0; s.lastChk = s.t;
       const sup = ++this.markN;
       const BOND = F_PATH | F_SPALL, BREAK = F_BLAST | F_MELT;
-      const link = (j) => mat[j] ? !fid[j] && !this.isLiq(j) : orig[j] && (flag[j] & BOND) && !(flag[j] & BREAK);
+      const pid = this.pid;
+      const link = (j) => mat[j] ? !fid[j] && !pid[j] && !this.isLiq(j) : orig[j] && (flag[j] & BOND) && !(flag[j] & BREAK);
       let t = 0;
       const bot = (H - 1) * W;
       for (let i = 0; i < N; i++) {
@@ -1617,7 +1707,7 @@ window.BAL = window.BAL || {};
       }
       // whatever solid is left unsupported comes loose, one piece per connected group
       const lo = ++this.markN;
-      const free = (j) => mat[j] && mark[j] !== sup && mark[j] !== lo && !fid[j] && !(ph[j] & 8) && !this.isLiq(j);
+      const free = (j) => mat[j] && mark[j] !== sup && mark[j] !== lo && !fid[j] && !pid[j] && !(ph[j] & 8) && !this.isLiq(j);
       for (let s0 = 0; s0 < N; s0++) {
         if (!free(s0)) continue;
         h = 0; t = 0; q[t++] = s0; mark[s0] = lo;
@@ -1722,7 +1812,7 @@ window.BAL = window.BAL || {};
     moveCell(i, j) {
       const MF = F_CHAR | F_CRACK | F_BURN | F_BRUISE;
       const sw = (a) => { const t = a[i]; a[i] = a[j]; a[j] = t; };
-      sw(this.mat); sw(this.hp); sw(this.T); sw(this.mf); sw(this.ph); sw(this.tag); sw(this.heat); sw(this.fid);
+      sw(this.mat); sw(this.hp); sw(this.T); sw(this.mf); sw(this.ph); sw(this.tag); sw(this.heat); sw(this.fid); sw(this.pid); sw(this.seg);
       const fi = this.flag[i], fj = this.flag[j];
       this.flag[j] = (fj & ~MF) | (fi & MF);
       this.flag[i] = (fi & ~MF) | (fj & MF) | (this.ph[j] & 1 ? F_MELT : 0);
@@ -1752,6 +1842,360 @@ window.BAL = window.BAL || {};
       this.s.cookedOff = (this.s.cookedOff || 0) + 1;
     }
 
+    // ------------------------------------------------------------------ people: bleeding, injuries, collapse
+    // Every person is a set of cells with the same person id. A scan of each body every 25 ms counts what
+    // is left of each organ, works out the bleeding from the damaged tissue, and decides whether they
+    // stay up. Blood lost leaks into the wound as liquid that runs out and pools.
+    // When someone is knocked out, paralysed, killed or thrown by a blast, the body goes limp: a jointed
+    // skeleton (head, chest, abdomen, upper arm, forearm, thigh, shin) falls under gravity, with joint
+    // limits and collisions, and the body's cells are carried along with their segments.
+    bodySetup() {
+      const s = this.s, n = this.people.length;
+      s.bodies = [];
+      for (let k = 0; k < n; k++) {
+        const pe = this.people[k];
+        s.bodies.push({ lost: 0, rate: 0, pend: 0, st: "Unhurt", down: 0, dead: 0, why: "", stopT: -1, knock: null, rag: null, hit: [], fatal: -1 });
+        pe.blood0 = 5.0 * Math.pow(pe.H / 1.75, 3);
+      }
+      s.lastBody = 0;
+      this.rag = [];
+    }
+    bodyScan(dt) {
+      const s = this.s, cs = this.cs, A = cs * cs, { mat, flag, pid } = this;
+      const BK = BLEEDK;
+      for (let k = 0; k < this.people.length; k++) {
+        const pe = this.people[k], b = s.bodies[k], id = k + 1, bb = pe.bb;
+        const have = new Float32Array(NM), bruised = new Float32Array(NM);
+        // a limp body is counted from its own store (its cells on the grid are redrawn as it moves)
+        const store = b.rag && this.rag[k];
+        if (store) for (let e = 0; e < store.n; e++) { const m = store.mat[e]; if (!m) continue; have[m]++; if (store.flag[e] & (F_BRUISE | F_CHAR)) bruised[m]++; }
+        const cand = [];
+        let seen = 0;
+        for (let y = bb[1]; y <= bb[3]; y++) {
+          for (let x = bb[0], i = y * W + x; x <= bb[2]; x++, i++) {
+            if (pid[i] !== id) continue;
+            const m = mat[i];
+            if (!m || LIQ[m]) continue;
+            if (!store) have[m]++;
+            const f = flag[i];
+            if (f & (F_BRUISE | F_CHAR)) {
+              if (!store) bruised[m]++;
+              // a wound surface: damaged tissue next to an open gap the blood can run into
+              if ((x > 0 && !mat[i - 1]) || (x < W - 1 && !mat[i + 1]) || (y > 0 && !mat[i - W]) || (y < H - 1 && !mat[i + W])) {
+                seen++;
+                if (cand.length < 64) cand.push(i); else { const r = (this.rnd() * seen) | 0; if (r < 64) cand[r] = i; }
+              }
+            }
+          }
+        }
+        // damaged area of each tissue (m2): what is gone, plus a share of the bruised rim
+        let rate = 0;
+        const frac = {}, hit = [];
+        for (let m = 1; m < NM; m++) {
+          const init = pe.init[m];
+          if (!init) continue;
+          const gone = Math.max(0, init - have[m]), dmg = gone + 0.3 * bruised[m];
+          // for whether an organ still works, what is torn away counts; bruising only a little
+          frac[MAT[m].key] = Math.min(1, (gone + 0.1 * bruised[m]) / init);
+          rate += (BK[m] || 0.3) * dmg * A;
+          if (dmg >= 2 && dmg / init > 0.005) hit.push([MAT[m].name, Math.min(1, dmg / init)]);
+        }
+        hit.sort((a, c) => c[1] - a[1]);
+        b.hit = hit;
+        const lostF = b.lost / pe.blood0;
+        // bleeding slows as the pressure falls, and when the heart stops it only drains
+        const heartF = frac.heart || 0, brainF = frac.brain || 0, cordF = frac.cord || 0;
+        if (b.stopT < 0 && (heartF > 0.08 || lostF > 0.6 || brainF > 0.12)) b.stopT = s.t;
+        // no more than the heart pumps (about 5 L/min), less as the pressure falls, and only draining once it stops
+        let flow = Math.min(rate, 0.085) * Math.pow(Math.max(0, 1 - lostF / 0.7), 1.5) * (b.stopT >= 0 ? 0.15 : 1);
+        if (flow > 0 && heartF < 0.08 && (frac.vessel || 0) < 0.01) flow *= Math.max(0.15, Math.exp(-s.t / 240)); // small wounds clot
+        b.rate = flow;
+        b.lost = Math.min(pe.blood0, b.lost + flow * dt);
+        // what that does to them
+        const lf = b.lost / pe.blood0, sinceStop = b.stopT >= 0 ? s.t - b.stopT : -1;
+        let st, down = 0, dead = 0;
+        if (brainF > 0.12) { st = "Killed instantly: brain destroyed"; down = dead = 1; }
+        else if (brainF > 0.01) { st = "Unconscious: brain injury"; down = 1; }
+        else if (sinceStop >= 10) { st = heartF > 0.08 ? "Unconscious: heart destroyed" : "Unconscious: circulation failed"; down = 1; }
+        else if (sinceStop >= 0) { st = heartF > 0.08 ? "Heart destroyed: seconds of consciousness left" : "Collapsing: circulation failing"; down = sinceStop > 4 ? 1 : 0; }
+        else if (lf > 0.4) { st = "Unconscious: blood loss (class IV)"; down = 1; }
+        else if (cordF > 0.03) { st = "Paralysed: spinal cord cut"; down = 1; }
+        else if (b.knock) { st = hit.length ? "Knocked down by the blast, wounded" : "Knocked down by the blast"; down = 1; }
+        else if (lf > 0.3) { st = "In shock: blood loss (class III)"; }
+        else if (lf > 0.15) { st = "Bleeding heavily (class II)"; }
+        else if (hit.length) { st = hit.some((h) => h[1] > 0.05) ? "Wounded" : "Lightly wounded"; }
+        else st = "Unhurt";
+        if (lf > 0.6 || (sinceStop > 300)) dead = 1;
+        if (dead && !b.dead) this.log(`${pe.name}: ${st}`);
+        else if (down && !b.down) this.log(`${pe.name} goes down: ${st.toLowerCase()}`);
+        b.st = st; b.dead = dead;
+        b.fatal = flow > 1e-5 && lf < 0.5 ? (0.5 * pe.blood0 - b.lost) / flow : -1;
+        if (down && !b.down) { b.down = 1; if (!b.rag && this.ragOK) this.startRag(k); }
+        // blood out into the wound, as liquid cells (a slice ~12 cm thick)
+        const cellL = A * 0.12 * 1000;
+        const beat = b.stopT >= 0 ? 1 : 1 + 0.6 * Math.sin(2 * PI * 1.3 * s.t);
+        b.pend += flow * dt * beat;
+        let made = 0;
+        while (b.pend >= cellL && cand.length && made < 200) {
+          b.pend -= cellL; made++;
+          const c = cand[(this.rnd() * cand.length) | 0];
+          const x = c % W, y = (c / W) | 0;
+          const opts = [c + W, c - 1, c + 1, c - W];
+          for (const j of opts) {
+            if (j < 0 || j >= N) continue;
+            const jx = j % W; if (Math.abs(jx - x) > 1) continue;
+            if (mat[j]) continue;
+            this.putBlood(j);
+            break;
+          }
+        }
+        if (b.pend > cellL * 400) b.pend = cellL * 400;
+      }
+    }
+    putBlood(j) {
+      this.mat[j] = MID.blood; this.hp[j] = 255; this.ph[j] = 4; this.flag[j] = 0; this.tag[j] = 0; this.pid[j] = 0; this.seg[j] = 0;
+      this.mf[j] = 0; this.T[j] = this.Tbase[j]; this.heat[j] = 0; this.fid[j] = 0;
+      this.wake(j % W, (j / W) | 0);
+    }
+    // droplets thrown out of an entry (back spatter) or exit wound
+    bloodSpray(p, way) {
+      const n = way > 0 ? 40 : 16, base = Math.atan2(p.dy, p.dx) + (way > 0 ? 0 : PI);
+      for (let q = 0; q < n && this.np < PMAX - 50; q++) {
+        const a = base + this.gauss() * (way > 0 ? 0.45 : 0.8);
+        const sp = way > 0 ? p.v * (0.03 + 0.12 * this.rnd()) : 2 + 12 * this.rnd();
+        this.addP(p.x - p.dx * way, p.y - p.dy * way, Math.cos(a) * sp, Math.sin(a) * sp, 0.6 + this.rnd() * 1.2, K.BLOOD, 0, MID.blood);
+      }
+    }
+    // a blast push on someone (called per body cell; the strongest push wins)
+    knockBody(k, p, ux, uy) {
+      const b = this.s.bodies[k];
+      if (!b || p < 3e4) return;
+      if (!b.knock || p > b.knock.p) b.knock = { p, ux, uy };
+      if (!b.down) { b.down = 1; this.log(`${this.people[k].name} is thrown by the blast`); }
+      if (this.ragOK) { if (!b.rag) this.startRag(k); else this.pushRag(k); }
+    }
+
+    // ---- the jointed skeleton
+    // points: 0 head centre, 1 neck, 2 waist, 3 hip, 4 shoulder, 5 elbow, 6 wrist, 7 knee, 8 ankle
+    startRag(k) {
+      const s = this.s, pe = this.people[k], b = s.bodies[k], { mat, pid, seg, orig } = this;
+      const P = [];
+      for (const nm of RAG_PTS) { const g = pe.G[nm]; P.push(g[0], g[1]); }
+      const Q = P.slice();
+      // limp: knees buckle forward, the trunk drops, plus any blast push
+      const ex = pe.gx, ey = pe.gy, cs = this.cs;
+      const kick = (pt, vx, vy) => { Q[pt * 2] -= (ex[0] * vx + ey[0] * vy) / cs * HEAT_DT / 2; Q[pt * 2 + 1] -= (ex[1] * vx + ey[1] * vy) / cs * HEAT_DT / 2; };
+      kick(7, 0.5 + 0.3 * this.rnd(), 0); kick(3, -0.1, -0.3); kick(0, (this.rnd() - 0.5) * 0.6, 0); kick(1, (this.rnd() - 0.5) * 0.4, 0);
+      b.rag = { P, Q, L: P.slice(), still: 0, sleep: 0 };
+      // lift the body's cells into the segment store
+      const bb = pe.bb, segs = [];
+      for (let q = 0; q < RAG_SEG.length; q++) { const [a, c] = RAG_SEG[q]; segs.push({ ox: P[a * 2], oy: P[a * 2 + 1], th: Math.atan2(P[c * 2 + 1] - P[a * 2 + 1], P[c * 2] - P[a * 2]) }); }
+      const list = [];
+      for (let y = bb[1]; y <= bb[3]; y++) for (let x = bb[0], i = y * W + x; x <= bb[2]; x++, i++) {
+        if (pid[i] !== k + 1) continue;
+        if (orig[i]) orig[i] = 0; // where they stood becomes open air
+        const m = mat[i];
+        if (!m || LIQ[m] || !seg[i]) continue;
+        list.push(i);
+      }
+      const n = list.length, st = {
+        n, seg: new Uint8Array(n), lx: new Int16Array(n), ly: new Int16Array(n), w: new Int32Array(n),
+        mat: new Uint8Array(n), hp: new Uint8Array(n), flag: new Uint8Array(n), ph: new Uint8Array(n), heat: new Uint8Array(n), T: new Float32Array(n), mf: new Float32Array(n),
+        tag: 0, alias: [], segs,
+      };
+      for (let e = 0; e < n; e++) {
+        const i = list[e], sg = seg[i] - 1, S = segs[sg];
+        st.seg[e] = sg; st.lx[e] = (i % W) - Math.round(S.ox); st.ly[e] = ((i / W) | 0) - Math.round(S.oy); st.w[e] = i;
+        st.mat[e] = mat[i]; st.hp[e] = this.hp[i]; st.flag[e] = this.flag[i]; st.ph[e] = this.ph[i]; st.heat[e] = this.heat[i]; st.T[e] = this.T[i]; st.mf[e] = this.mf[i];
+        if (this.tag[i]) st.tag = this.tag[i];
+      }
+      this.rag[k] = st; st.maps = null;
+      if (b.knock) this.pushRag(k);
+    }
+    pushRag(k) {
+      const b = this.s.bodies[k], r = b.rag, kn = b.knock;
+      if (!r || !kn || kn.done) return;
+      kn.done = 1;
+      const v = Math.min(40, kn.p / 2e4) / this.cs * HEAT_DT / 2;
+      r.vb = Math.min(40, kn.p / 2e4) * 1.4;
+      for (let q = 0; q < 9; q++) { const up = q <= 2 || q === 4 ? 1.3 : 0.8; r.Q[q * 2] -= kn.ux * v * up; r.Q[q * 2 + 1] -= kn.uy * v * up; }
+      r.sleep = 0; r.still = 0;
+    }
+    ragMaps(st) {
+      // per segment: a lookup from rest-pose offsets to store entries
+      st.maps = st.segs.map(() => ({ x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9, a: null }));
+      for (let e = 0; e < st.n; e++) { const M = st.maps[st.seg[e]], x = st.lx[e], y = st.ly[e]; if (x < M.x0) M.x0 = x; if (y < M.y0) M.y0 = y; if (x > M.x1) M.x1 = x; if (y > M.y1) M.y1 = y; }
+      for (const M of st.maps) { if (M.x1 < M.x0) continue; M.w = M.x1 - M.x0 + 1; M.a = new Int32Array(M.w * (M.y1 - M.y0 + 1)).fill(-1); }
+      for (let e = 0; e < st.n; e++) { const M = st.maps[st.seg[e]]; M.a[(st.ly[e] - M.y0) * M.w + (st.lx[e] - M.x0)] = e; }
+    }
+    // is (x, y) something a limp body rests on?
+    ragSolid(x, y, id) {
+      const gx = Math.floor(x), gy = Math.floor(y);
+      if (gy >= H) return true;
+      if (gx < 0 || gy < 0 || gx >= W) return false;
+      const i = gy * W + gx, m = this.mat[i];
+      if (m && this.pid[i] !== id && !LIQ[m] && !(TM[m] && this.mf[i] >= 1)) return true;
+      // the floor of a vehicle or room, which a side view leaves out
+      const fl = this.floorL;
+      if (fl != null) { const [d, l] = this.toDL(x, y); if (d > 0 && d < this.floorD && l < fl) return true; }
+      return false;
+    }
+    stepRag(k) {
+      const s = this.s, b = s.bodies[k], r = b.rag, pe = this.people[k];
+      if (!r || r.sleep) return;
+      const P = r.P, Q = r.Q, id = k + 1, sub = 2, h = HEAT_DT / sub, g = this.g / this.cs * h * h;
+      const R = pe.R, cn = new Float32Array(18), cHit = new Uint8Array(9);
+      for (let it = 0; it < sub; it++) {
+        // predict: carry on at the current speed under gravity (capped: a limp body falling a couple of
+        // metres, or whatever the blast gave it)
+        const vmax = Math.max(8, r.vb || 0) / this.cs * h;
+        const X0 = P.slice();
+        for (let q = 0; q < 18; q += 2) {
+          let vx = (P[q] - Q[q]) * 0.995, vy = (P[q + 1] - Q[q + 1]) * 0.995 + g;
+          const v = Math.hypot(vx, vy);
+          if (v > vmax) { vx *= vmax / v; vy *= vmax / v; }
+          P[q] += vx; P[q + 1] += vy;
+        }
+        if (r.vb) r.vb *= 0.97;
+        cn.fill(0); cHit.fill(0);
+        // then satisfy the bones, joints and contacts a few times over, moving positions only
+        for (let c = 0; c < 6; c++) {
+          for (const [a, bb, L] of pe.links) this.ragDist(P, a, bb, L);
+          for (const jt of RAG_JOINTS) this.ragLimit(P, pe, jt);
+          for (let sg = 0; sg < RAG_SEG.length; sg++) {
+            const [a, c2] = RAG_SEG[sg], rad = R[sg];
+            for (const t of [0, 0.5, 1]) {
+              const cx = P[a * 2] + (P[c2 * 2] - P[a * 2]) * t, cy = P[a * 2 + 1] + (P[c2 * 2 + 1] - P[a * 2 + 1]) * t;
+              let nx = 0, ny = 0, hitN = 0;
+              for (let d = 0; d < 8; d++) {
+                const ux = RING[d * 2], uy = RING[d * 2 + 1];
+                if (this.ragSolid(cx + ux * rad, cy + uy * rad, id)) { nx -= ux; ny -= uy; hitN++; }
+              }
+              if (this.ragSolid(cx, cy, id)) { ny -= 2; hitN++; }
+              if (!hitN) continue;
+              const nl = Math.hypot(nx, ny) || 1, ux = nx / nl, uy = ny / nl;
+              // out along the contact normal until the probe is clear, a quarter cell at a time
+              let dpt = 0.25;
+              for (; dpt < 1.5; dpt += 0.25) {
+                const qx = cx + ux * dpt, qy = cy + uy * dpt;
+                let any = this.ragSolid(qx, qy, id);
+                for (let d = 0; d < 8 && !any; d++) any = this.ragSolid(qx + RING[d * 2] * rad, qy + RING[d * 2 + 1] * rad, id);
+                if (!any) break;
+              }
+              for (const [pt, wgt] of [[a, 1 - t], [c2, t]]) {
+                if (!wgt) continue;
+                P[pt * 2] += ux * dpt * wgt; P[pt * 2 + 1] += uy * dpt * wgt;
+                cn[pt * 2] += ux * wgt; cn[pt * 2 + 1] += uy * wgt; cHit[pt] = 1;
+              }
+            }
+          }
+        }
+        // the new speed; where a point touched something it neither sinks in nor bounces off, and it
+        // rubs off some of its sliding
+        for (let q = 0; q < 9; q++) {
+          const X = q * 2, Y = X + 1;
+          let vx = P[X] - X0[X], vy = P[Y] - X0[Y];
+          if (cHit[q]) {
+            const nl = Math.hypot(cn[X], cn[Y]) || 1, ux = cn[X] / nl, uy = cn[Y] / nl;
+            const vt = -vx * uy + vy * ux;
+            vx = -uy * vt * 0.6; vy = ux * vt * 0.6;
+          }
+          Q[X] = P[X] - vx; Q[Y] = P[Y] - vy;
+        }
+      }
+      let mv = 0, far = 0;
+      for (let q = 0; q < 18; q++) { mv = Math.max(mv, Math.abs(P[q] - Q[q])); far = Math.max(far, Math.abs(P[q] - r.L[q])); }
+      r.age = (r.age || 0) + HEAT_DT;
+      r.still = mv < 0.03 ? r.still + HEAT_DT : 0;
+      // at rest once still for half a second; after a few seconds small creeping counts as still
+      if (r.still > 0.5 || (r.age > 3 && mv < 0.15) || r.age > 6) r.sleep = 1;
+      if (far > 0.4 || r.sleep) this.ragStamp(k);
+    }
+    ragDist(P, a, b, L) {
+      const dx = P[b * 2] - P[a * 2], dy = P[b * 2 + 1] - P[a * 2 + 1], d = Math.hypot(dx, dy) || 1e-6, f = (d - L) / d * 0.5;
+      P[a * 2] += dx * f; P[a * 2 + 1] += dy * f; P[b * 2] -= dx * f; P[b * 2 + 1] -= dy * f;
+    }
+    ragLimit(P, pe, jt) {
+      const [pa, pb, ca, cb, lo, hi, neutral, key] = jt, sg = pe.sgn[key];
+      const a1 = Math.atan2(P[pb * 2 + 1] - P[pa * 2 + 1], P[pb * 2] - P[pa * 2]);
+      const a2 = Math.atan2(P[cb * 2 + 1] - P[ca * 2 + 1], P[cb * 2] - P[ca * 2]);
+      let rel = a2 - a1 - neutral; rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+      const fl = rel * sg;
+      if (fl >= lo && fl <= hi) return;
+      // back to the nearer limit going round the circle (a joint folded past 180 degrees must not flip
+      // the long way), a little per pass
+      const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x)), dl = wrap(lo - fl), dh = wrap(hi - fl);
+      const want = Math.abs(dl) < Math.abs(dh) ? dl : dh;
+      // both sides of the joint turn by half (about the joint), so the body as a whole is not pushed round
+      const da = Math.max(-0.1, Math.min(0.1, want * 0.3)) * sg;
+      const ox = P[ca * 2], oy = P[ca * 2 + 1];
+      const turn = (q, a) => { const c = Math.cos(a), s = Math.sin(a), vx = P[q * 2] - ox, vy = P[q * 2 + 1] - oy; P[q * 2] = ox + vx * c - vy * s; P[q * 2 + 1] = oy + vx * s + vy * c; };
+      const far = pa === ca ? pb : pb === ca ? pa : -1; // the parent's other end, when the joint is on the parent
+      const pts = far >= 0 ? [ca, cb, far] : [ca, cb], before = pts.map((q) => [P[q * 2], P[q * 2 + 1]]);
+      if (far >= 0) { turn(cb, da / 2); turn(far, -da / 2); } else turn(cb, da);
+      // internal forces cannot move the body: take the net shift back off the points involved
+      let mx = 0, my = 0;
+      pts.forEach((q, j) => { mx += P[q * 2] - before[j][0]; my += P[q * 2 + 1] - before[j][1]; });
+      mx /= pts.length; my /= pts.length;
+      for (const q of pts) { P[q * 2] -= mx; P[q * 2 + 1] -= my; }
+    }
+    // move the body's cells to where its segments are now
+    ragStamp(k) {
+      const s = this.s, r = s.bodies[k].rag, st = this.rag[k], pe = this.people[k], id = k + 1;
+      if (!st) return;
+      if (!st.maps) this.ragMaps(st);
+      const { mat, hp, flag, ph, heat, T, mf, pid, seg, tag, Tbase } = this;
+      // 1. read back what happened to the cells since the last move, then clear them
+      for (let e = 0; e < st.n; e++) {
+        const i = st.w[e];
+        if (i < 0) continue;
+        if (pid[i] === id && mat[i] && !LIQ[mat[i]]) { st.mat[e] = mat[i]; st.hp[e] = hp[i]; st.flag[e] = flag[i]; st.ph[e] = ph[i]; st.heat[e] = heat[i]; st.T[e] = T[i]; st.mf[e] = mf[i]; }
+        else { st.mat[e] = 0; st.w[e] = -1; continue; }
+        mat[i] = 0; hp[i] = 0; flag[i] = 0; ph[i] = 0; heat[i] = 0; T[i] = Tbase[i]; mf[i] = 0; pid[i] = 0; seg[i] = 0; tag[i] = 0;
+        st.w[e] = -1;
+      }
+      for (const i of st.alias) if (pid[i] === id) { mat[i] = 0; hp[i] = 0; flag[i] = 0; ph[i] = 0; heat[i] = 0; T[i] = Tbase[i]; mf[i] = 0; pid[i] = 0; seg[i] = 0; tag[i] = 0; }
+      st.alias = [];
+      // 2. draw each segment at its new place (inverse mapping, so rotation leaves no holes)
+      const P = r.P, bb = [W, H, -1, -1];
+      for (const sg of RAG_ORDER) {
+        const M = st.maps[sg];
+        if (!M || !M.a) continue;
+        const [a, c] = RAG_SEG[sg], S = st.segs[sg];
+        const th = Math.atan2(P[c * 2 + 1] - P[a * 2 + 1], P[c * 2] - P[a * 2]) - S.th, cos = Math.cos(th), sin = Math.sin(th);
+        const ox = P[a * 2], oy = P[a * 2 + 1], fx = Math.round(S.ox) - S.ox, fy = Math.round(S.oy) - S.oy;
+        // world box of the segment
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const [lx, ly] of [[M.x0, M.y0], [M.x1, M.y0], [M.x0, M.y1], [M.x1, M.y1]]) {
+          const u = lx + fx, v = ly + fy, wx = ox + u * cos - v * sin, wy = oy + u * sin + v * cos;
+          x0 = Math.min(x0, wx); y0 = Math.min(y0, wy); x1 = Math.max(x1, wx); y1 = Math.max(y1, wy);
+        }
+        x0 = Math.max(0, Math.floor(x0) - 1); y0 = Math.max(0, Math.floor(y0) - 1); x1 = Math.min(W - 1, Math.ceil(x1) + 1); y1 = Math.min(H - 1, Math.ceil(y1) + 1);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const dx = x - ox, dy = y - oy;
+            const lx = Math.round(dx * cos + dy * sin - fx), ly = Math.round(-dx * sin + dy * cos - fy);
+            if (lx < M.x0 || lx > M.x1 || ly < M.y0 || ly > M.y1) continue;
+            const e = M.a[(ly - M.y0) * M.w + (lx - M.x0)];
+            if (e < 0 || !st.mat[e]) continue;
+            const i = y * W + x, m = mat[i];
+            if (m && (pid[i] === id || !(LIQ[m] || (ph[i] & 8)))) continue; // taken this pass, or something solid is there
+            mat[i] = st.mat[e]; hp[i] = st.hp[e]; flag[i] = st.flag[e]; ph[i] = st.ph[e]; heat[i] = st.heat[e]; T[i] = st.T[e]; mf[i] = st.mf[e];
+            pid[i] = id; seg[i] = sg + 1; tag[i] = st.tag; this.fid[i] = 0;
+            if (T[i] - Tbase[i] > 0.5 || T[i] - Tbase[i] < -0.5) this.touch(x, y);
+            if (st.w[e] < 0) st.w[e] = i; else st.alias.push(i);
+            if (x < bb[0]) bb[0] = x; if (y < bb[1]) bb[1] = y; if (x > bb[2]) bb[2] = x; if (y > bb[3]) bb[3] = y;
+          }
+        }
+      }
+      if (bb[2] >= 0) {
+        // keep the scan box over the body and the blood near it
+        pe.bb = [Math.max(0, bb[0] - 3), Math.max(0, bb[1] - 3), Math.min(W - 1, bb[2] + 3), Math.min(H - 1, bb[3] + 3)];
+        this.wake(bb[0], bb[1]); this.wake(bb[2], bb[3]);
+      }
+      r.L = P.slice();
+    }
+
     // ------------------------------------------------------------------ snapshots
     snapshot() {
       const s = this.s, n = this.np;
@@ -1763,13 +2207,16 @@ window.BAL = window.BAL || {};
       // (temperature and melt fraction are compared with their starting values)
       const A = this.cellArrays(), TT = this.T, Tb = this.Tbase, MF = this.mf;
       if (!this.base) { this.base = A.map((a) => a.slice()); }
-      const q = this.q, b = this.base, [a0, a1, a2, a3, a4, a5, a6] = A, [b0, b1, b2, b3, b4, b5, b6] = b;
+      const q = this.q, b = this.base, [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9] = A, [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9] = b;
       let c = 0;
-      for (let i = 0; i < N; i++) if (TT[i] !== Tb[i] || MF[i] !== 0 || a0[i] !== b0[i] || a1[i] !== b1[i] || a2[i] !== b2[i] || a3[i] !== b3[i] || a4[i] !== b4[i] || a5[i] !== b5[i] || a6[i] !== b6[i]) q[c++] = i;
+      for (let i = 0; i < N; i++) if (TT[i] !== Tb[i] || MF[i] !== 0 || a0[i] !== b0[i] || a1[i] !== b1[i] || a2[i] !== b2[i] || a3[i] !== b3[i] || a4[i] !== b4[i] || a5[i] !== b5[i] || a6[i] !== b6[i] || a7[i] !== b7[i] || a8[i] !== b8[i] || a9[i] !== b9[i]) q[c++] = i;
       const idx = q.slice(0, c);
       snap.idx = idx;
       snap.vals = A.concat([TT, MF]).map((a) => { const v = new a.constructor(c); for (let k = 0; k < c; k++) v[k] = a[idx[k]]; return v; });
-      snap.bytes = c * 19 + snap.s.length * 2 + n * 30 + 200;
+      snap.bytes = c * 22 + snap.s.length * 2 + n * 30 + 200;
+      // limp bodies keep their cells in a store of their own
+      snap.rag = (this.rag || []).map((st) => st && this.ragClone(st));
+      for (const st of snap.rag) if (st) snap.bytes += st.n * 25;
       this.snaps.push(snap);
       // keep at most 70 snapshots and about 160 MB of them: past that, drop every other one and take
       // them half as often (rewinding then re-simulates a little further)
@@ -1786,15 +2233,19 @@ window.BAL = window.BAL || {};
       const A = this.cellArrays().concat([this.T, this.mf]), idx = snap.idx;
       for (let k = 0; k < A.length; k++) {
         const a = A[k], v = snap.vals[k];
-        if (k < 7) a.set(this.base[k]);
+        if (k < 10) a.set(this.base[k]);
         for (let j = 0; j < idx.length; j++) a[idx[j]] = v[j];
       }
       const n = snap.np; this.np = n;
       const P = [this.px, this.py, this.vx, this.vy, this.life, this.bud, this.kind, this.pm];
       for (let k = 0; k < 8; k++) P[k].set(snap.P[k]);
       this.rebuildFalls();
+      this.rag = (snap.rag || []).map((st) => st && this.ragClone(st));
     }
-    cellArrays() { return [this.mat, this.hp, this.heat, this.flag, this.ph, this.tag, this.fid]; }
+    ragClone(st) {
+      return { n: st.n, seg: st.seg, lx: st.lx, ly: st.ly, segs: st.segs, tag: st.tag, maps: st.maps, w: st.w.slice(), mat: st.mat.slice(), hp: st.hp.slice(), flag: st.flag.slice(), ph: st.ph.slice(), heat: st.heat.slice(), T: st.T.slice(), mf: st.mf.slice(), alias: st.alias.slice() };
+    }
+    cellArrays() { return [this.mat, this.hp, this.heat, this.flag, this.ph, this.tag, this.fid, this.orig, this.pid, this.seg]; }
     // Rewind or fast-forward to a frame number (re-simulating from the nearest snapshot)
     seek(frame, speed) {
       if (frame < 0) frame = 0;

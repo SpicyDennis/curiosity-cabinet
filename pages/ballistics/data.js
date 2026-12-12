@@ -49,6 +49,18 @@ window.BAL = window.BAL || {};
     ["plastic", "Plastic trim", 1200, 0.02, 0.03, 0.05, 2e5, 110, [72, 72, 78], "flam"],
     ["rubble", "Rubble and ejecta", 1500, 0.04, 0.03, 0.1, 1e5, 0, [126, 104, 82], "loose"],
     ["ice", "Ice", 917, 0.05, 0.05, 0.12, 2e6, 0, [200, 230, 245], "brittle"],
+    // the human body
+    ["skin", "Skin", 1100, 0.02, 0.008, 0.03, 4e5, 0, [214, 160, 128], "soft"],
+    ["fat", "Fat", 920, 0.01, 0.004, 0.015, 2e5, 0, [238, 214, 150], "soft"],
+    ["muscle", "Muscle", 1060, 0.013, 0.005, 0.02, 2.5e5, 0, [176, 56, 60], "soft"],
+    ["brain", "Brain", 1040, 0.01, 0.004, 0.015, 1.2e5, 0, [228, 186, 192], "soft"],
+    ["cord", "Spinal cord", 1040, 0.01, 0.004, 0.015, 1.5e5, 0, [250, 238, 216], "soft"],
+    ["heart", "Heart", 1060, 0.013, 0.005, 0.02, 2e5, 0, [146, 28, 40], "soft"],
+    ["liver", "Liver", 1070, 0.011, 0.004, 0.018, 1.2e5, 0, [118, 40, 36], "soft"],
+    ["kidney", "Kidney", 1050, 0.011, 0.004, 0.018, 1.5e5, 0, [140, 52, 58], "soft"],
+    ["gut", "Stomach and intestines", 1040, 0.009, 0.004, 0.014, 1e5, 0, [214, 150, 140], "soft"],
+    ["vessel", "Major artery", 1060, 0.012, 0.005, 0.02, 2e5, 0, [206, 22, 32], "soft"],
+    ["blood", "Blood", 1060, 0.03, 0.012, 0.1, 1e9, 0, [122, 8, 14], "soft liquid"],
   ];
   B.MAT = M.map((r, id) => ({
     id, key: r[0], name: r[1], rho: r[2], te: r[3], ts: r[4], tj: r[5], blast: r[6], ign: r[7], col: r[8],
@@ -249,23 +261,139 @@ window.BAL = window.BAL || {};
   const circ = (mat, dc, lc, r, tag, extra) => Object.assign({ s: "c", mat, dc, lc, r, tag }, extra || {});
   function rebarRow(d, l0, l1, step, r) { const o = []; for (let l = l0; l <= l1 + 1e-9; l += step) o.push(circ("mild", d, l, r)); return o; }
 
+  // ---------------------------------------------------------------------------
+  // A person, as a 2D slice through the body in profile (a little off the midline, so the heart is
+  // in it). Built from capsules ("k") and ellipses ("e") in layers: skin, fat, muscle, bone and the
+  // organs inside. Every part only fills air (or the same person), so a body never cuts into armour.
+  // Each part belongs to a segment of the jointed skeleton used when the body goes limp:
+  // 1 head and neck, 2 chest, 3 abdomen and pelvis, 4 upper arm, 5 forearm and hand, 6 thigh, 7 shin and foot.
+  //   pid: number of this person within the target (1, 2, ...)
+  //   o.at: [d, l] of the hip joint; o.orient: "side" (l is up; d grows away from the shooter) or
+  //   "down" (d is down: top-attack targets and open ground); o.face: 1 faces the shooter, -1 away;
+  //   o.pose: stand | aim | sit; o.H: height (m); o.vest: "soft" | "plate"; o.helmet
+  // ---------------------------------------------------------------------------
+  B.human = function (name, pid, o) {
+    const k = (o.H || 1.75) / 1.75, face = o.face || 1, pose = o.pose || "stand", down = o.orient === "down";
+    const [d0, l0] = o.at;
+    // body-local metres (x forward, y up, origin at the hip joint) -> structure (d, l)
+    const P = (x, y) => down ? [d0 - y * k, l0 + face * x * k] : [d0 - face * x * k, l0 + y * k];
+    const V = (x, y) => down ? [-y, face * x] : [-face * x, y]; // a direction
+    const sit = pose === "sit";
+    const lean = sit ? -0.06 : pose === "aim" ? 0.12 : 0;
+    const cl = Math.cos(lean), sl = Math.sin(lean);
+    const T = (x, y) => [x * cl + y * sl, -x * sl + y * cl]; // trunk frame (leans forward by `lean`) -> body
+    const tr = (x, y) => T(x, y);
+    // joints (body frame)
+    const J = {
+      hip: [0, 0], waist: tr(-0.03, 0.23), neck: tr(-0.03, 0.55), headC: tr(0.0, 0.70), shoulder: tr(-0.01, 0.50),
+      knee: sit ? [0.43, 0.02] : [0.01, -0.42], ankle: sit ? [0.45, -0.40] : [0, -0.84],
+    };
+    const sh = J.shoulder;
+    if (pose === "aim") { J.elbow = [sh[0] + 0.2, sh[1] - 0.2]; J.wrist = [J.elbow[0] + 0.27, J.elbow[1] + 0.06]; }
+    else if (sit) { J.elbow = [sh[0] + 0.07, sh[1] - 0.28]; J.wrist = [J.elbow[0] + 0.26, J.elbow[1] - 0.03]; }
+    else { J.elbow = [sh[0] + 0.04, sh[1] - 0.29]; J.wrist = [J.elbow[0] + 0.12, J.elbow[1] - 0.22]; }
+    const out = [];
+    const base = { pid, air: 1, tag: name };
+    const cap = (mat, a, b, r, seg) => { const A = P(a[0], a[1]), Bp = P(b[0], b[1]); out.push(Object.assign({ s: "k", mat, d0: A[0], l0: A[1], d1: Bp[0], l1: Bp[1], r: r * k, seg }, base)); };
+    // ellipse centred at c (body frame), half-axes r1 along angle a (body frame, from +x), r2 across
+    const ell = (mat, c, r1, r2, a, seg) => {
+      const C = P(c[0], c[1]), ax = V(Math.cos(a), Math.sin(a));
+      out.push(Object.assign({ s: "e", mat, dc: C[0], lc: C[1], ad: ax[0], al: ax[1], ra: r1 * k, rb: r2 * k, seg }, base));
+    };
+    const add = (p, q) => [p[0] + q[0], p[1] + q[1]];
+    // a limb: skin, fat, muscle round a bone
+    const limb = (a, b, R, fatT, boneR, seg) => {
+      cap("skin", a, b, R, seg); cap("fat", a, b, R - 0.002, seg); cap("muscle", a, b, R - 0.002 - fatT, seg);
+      if (boneR) cap("bone", a, b, boneR, seg);
+    };
+    // trunk ellipse in layers (centre and radii in the trunk frame)
+    const trunk = (c, rx, ry, fatT, seg) => {
+      const C = tr(c[0], c[1]);
+      ell("skin", C, rx, ry, -lean, seg); ell("fat", C, rx - 0.002, ry - 0.002, -lean, seg); ell("muscle", C, rx - 0.002 - fatT, ry - 0.002 - fatT, -lean, seg);
+    };
+    const tcap = (mat, a, b, r, seg) => cap(mat, tr(a[0], a[1]), tr(b[0], b[1]), r, seg);
+    const tell = (mat, c, r1, r2, a, seg) => ell(mat, tr(c[0], c[1]), r1, r2, a - lean, seg);
+
+    // armour shells go first: the body then fills in inside them
+    if (o.vest) { tell("kev", [-0.01, 0.38], 0.128, 0.2, 0, 2); tell("kev", [-0.01, 0.12], 0.123, 0.15, 0, 3); }
+    if (o.vest === "plate") { tcap("uhmw", [0.136, 0.26], [0.141, 0.5], 0.007, 2); tcap("cer", [0.149, 0.26], [0.154, 0.5], 0.0045, 2); }
+    if (o.helmet) { const hc = tr(0, 0.725); ell("kev", hc, 0.118, 0.105, -lean, 1); }
+    // leg (one, in profile), then the arm
+    const toe = sit ? [0.62, -0.43] : [0.17, -0.88], heel = add(J.ankle, [-0.04, -0.035]);
+    limb(J.hip, J.knee, 0.078, 0.008, 0.014, 6); cap("vessel", add(J.hip, [0.035, -0.04]), add(J.knee, [0.0, 0.08]), 0.0045, 6);
+    limb(J.knee, J.ankle, 0.052, 0.004, 0.012, 7);
+    cap("skin", heel, toe, 0.038, 7); cap("muscle", heel, toe, 0.03, 7); cap("bone", add(heel, [0.02, 0.005]), add(toe, [-0.03, 0.005]), 0.012, 7);
+    limb(J.shoulder, J.elbow, 0.046, 0.005, 0.011, 4);
+    limb(J.elbow, J.wrist, 0.036, 0.003, 0.009, 5);
+    const hand = add(J.wrist, [(J.wrist[0] - J.elbow[0]) * 0.35, (J.wrist[1] - J.elbow[1]) * 0.35]);
+    cap("skin", J.wrist, hand, 0.028, 5); cap("muscle", J.wrist, hand, 0.022, 5); cap("bone", J.wrist, hand, 0.007, 5);
+    // trunk: pelvis, abdomen, chest
+    trunk([-0.03, -0.02], 0.12, 0.1, 0.02, 3);
+    trunk([-0.01, 0.12], 0.117, 0.15, 0.018, 3);
+    trunk([-0.01, 0.38], 0.12, 0.19, 0.012, 2);
+    // abdomen: intestines, bladder, kidney, liver and stomach
+    tell("gut", [0.025, 0.06], 0.08, 0.075, 0, 3); tell("gut", [0.05, -0.04], 0.028, 0.028, 0, 3);
+    tell("kidney", [-0.055, 0.15], 0.022, 0.045, 0.2, 3);
+    tell("liver", [0.02, 0.19], 0.088, 0.052, -0.15, 3); tell("gut", [0.055, 0.19], 0.036, 0.03, 0, 3);
+    // chest: lung, heart, aorta, ribs and breastbone
+    tell("lung", [0.0, 0.40], 0.078, 0.125, 0, 2);
+    tell("heart", [0.035, 0.335], 0.056, 0.066, 0.6, 2);
+    tcap("vessel", [-0.048, 0.05], [-0.048, 0.23], 0.011, 3); tcap("vessel", [-0.048, 0.23], [-0.048, 0.41], 0.011, 2); tcap("vessel", [-0.048, 0.41], [0.01, 0.42], 0.011, 2);
+    for (let y = 0.27; y < 0.53; y += 0.03) { tell("bone", [0.088, y], 0.006, 0.009, 0, 2); tell("bone", [-0.1, y + 0.01], 0.006, 0.009, 0, 2); }
+    tcap("bone", [0.1, 0.28], [0.104, 0.5], 0.007, 2);
+    // spine: vertebral bodies, the spinal cord behind them, and the bony arches behind that
+    tcap("bone", [-0.075, -0.03], [-0.075, 0.23], 0.02, 3); tcap("bone", [-0.075, 0.23], [-0.075, 0.54], 0.019, 2);
+    for (let y = 0.01; y < 0.53; y += 0.034) tell("muscle", [-0.075, y], 0.022, 0.0025, 0, y < 0.23 ? 3 : 2); // discs
+    tcap("cord", [-0.101, 0.02], [-0.101, 0.23], 0.006, 3); tcap("cord", [-0.101, 0.23], [-0.101, 0.56], 0.006, 2);
+    for (let y = 0.02; y < 0.53; y += 0.034) tell("bone", [-0.118, y], 0.009, 0.013, 0, y < 0.23 ? 3 : 2);
+    tcap("bone", [-0.09, -0.07], [-0.08, 0.03], 0.016, 3); tcap("bone", [-0.08, -0.05], [0.04, 0.02], 0.013, 3); // sacrum, pelvic bone
+    // neck and head
+    tcap("skin", [-0.03, 0.53], [-0.01, 0.66], 0.055, 1); tcap("muscle", [-0.03, 0.53], [-0.01, 0.66], 0.05, 1);
+    tcap("bone", [-0.05, 0.54], [-0.04, 0.65], 0.013, 1); tcap("cord", [-0.068, 0.54], [-0.06, 0.66], 0.005, 1);
+    tcap("vessel", [0.0, 0.53], [0.02, 0.64], 0.005, 1); // carotid
+    const hc = J.headC;
+    ell("skin", hc, 0.1, 0.11, -lean, 1);
+    tcap("skin", [0.0, 0.62], [0.075, 0.635], 0.028, 1); // jaw and chin
+    tcap("skin", [0.1, 0.70], [0.107, 0.675], 0.012, 1); // nose
+    ell("bone", hc, 0.094, 0.104, -lean, 1);
+    tcap("bone", [0.0, 0.625], [0.07, 0.64], 0.013, 1); // jaw bone
+    ell("brain", tr(0, 0.712), 0.086, 0.09, -lean, 1);
+    // the person itself: joints for the skeleton, and which way flexing a joint turns it
+    const Jd = {}; for (const key in J) Jd[key] = P(J[key][0], J[key][1]);
+    const rot = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
+    const flex = (v, a) => [V(v[0], v[1]), V(...rot(v, a))];
+    out.push({
+      s: "p", pid, name, H: (o.H || 1.75), J: Jd, ex: V(1, 0), ey: V(0, 1),
+      // [rest direction, direction after flexing] for knee, elbow, hip, shoulder (forward), waist and neck (bend forward)
+      flex: { knee: flex([0, -1], -0.3), elbow: flex([0, -1], 0.3), hip: flex([0, -1], 0.3), shoulder: flex([0, -1], 0.3), waist: flex([0, 1], -0.3), neck: flex([0, 1], -0.3) },
+    });
+    return out;
+  };
+
+
   B.TCATS = [["soft", "People and soft"], ["struct", "Walls and structures"], ["veh", "Vehicles and ships"], ["fort", "Bunkers"], ["ground", "Ground and planet"]];
 
   B.TARGETS = [
+    { id: "human", cat: "soft", name: "Person standing (no armour)", kind: "side", h: 2.6, w: 0.5, len: 0.4, ground: -1.31, view: 2.8, py: 0.3,
+      layers: [["air", 0.4]], objects: B.human("Person", 1, { at: [0.2, -0.38] }),
+      info: "A whole body in profile: skin, fat, muscle, bone and organs. Watch the temporary cavity, the bleeding, and whether they go down." },
+    { id: "soldier", cat: "soft", name: "Soldier with plate carrier and helmet", kind: "side", h: 2.6, w: 0.5, len: 0.4, ground: -1.31, view: 2.8, py: 0.3,
+      layers: [["air", 0.4]], objects: B.human("Soldier", 1, { at: [0.22, -0.38], vest: "plate", helmet: 1 }),
+      info: "Ceramic and polyethylene plate over the chest, aramid vest and helmet. The arms, abdomen and legs are open." },
     { id: "gel", cat: "soft", name: "Ballistic gelatin block", kind: "side", h: 0.3, w: 0.3, len: 0.6,
       layers: [["gel", 0.6]], objects: [], info: "FBI-standard 10% gel, 60 cm long. Shows the permanent and temporary cavities." },
     { id: "vest3a", cat: "soft", name: "Torso with soft armour (NIJ IIIA)", kind: "side", h: 0.5, w: 0.4, len: 0.3,
       layers: [["plastic", 0.003], ["kev", 0.008], ["tissue", 0.26], ["kev", 0.008]],
-      objects: [rect("bone", 0.013, 0.025, -0.06, 0.06, "Sternum"), rect("tissue", 0.05, 0.14, -0.07, 0.04, "Heart"), rect("lung", 0.04, 0.2, 0.05, 0.2, "Lungs"), rect("lung", 0.04, 0.2, -0.22, -0.08, "Lungs"), circ("bone", 0.22, 0, 0.025, "Spine"), rect("bone", 0.255, 0.265, -0.2, 0.2, "Ribs")],
+      objects: [rect("bone", 0.013, 0.025, -0.06, 0.06, "Sternum"), rect("heart", 0.05, 0.14, -0.07, 0.04, "Heart"), rect("lung", 0.04, 0.2, 0.05, 0.2, "Lungs"), rect("lung", 0.04, 0.2, -0.22, -0.08, "Lungs"), circ("bone", 0.22, 0, 0.025, "Spine"), rect("bone", 0.255, 0.265, -0.2, 0.2, "Ribs")],
       info: "Aramid vest stops pistol rounds; rifle rounds go straight through." },
     { id: "vest4", cat: "soft", name: "Torso with rifle plate (NIJ IV)", kind: "side", h: 0.5, w: 0.4, len: 0.33,
       layers: [["cer", 0.009], ["uhmw", 0.014], ["kev", 0.008], ["tissue", 0.26], ["kev", 0.008]],
-      objects: [rect("bone", 0.036, 0.048, -0.06, 0.06, "Sternum"), rect("tissue", 0.07, 0.16, -0.07, 0.04, "Heart"), rect("lung", 0.06, 0.22, 0.05, 0.2, "Lungs"), rect("lung", 0.06, 0.22, -0.22, -0.08, "Lungs"), circ("bone", 0.25, 0, 0.025, "Spine")],
+      objects: [rect("bone", 0.036, 0.048, -0.06, 0.06, "Sternum"), rect("heart", 0.07, 0.16, -0.07, 0.04, "Heart"), rect("lung", 0.06, 0.22, 0.05, 0.2, "Lungs"), rect("lung", 0.06, 0.22, -0.22, -0.08, "Lungs"), circ("bone", 0.25, 0, 0.025, "Spine")],
       info: "Alumina strike face on polyethylene backing: rated for one .30-06 AP hit." },
     { id: "ply", cat: "struct", name: "Plywood sheet (19 mm)", kind: "side", h: 1.2, w: 1.2, len: 0.02, layers: [["wood", 0.019]], objects: [] },
     { id: "cardoor", cat: "veh", name: "Car door with occupant", kind: "side", h: 1.0, w: 1.2, len: 1.6, ground: -0.8,
       layers: [["mild", 0.0008], ["air", 0.1], ["plastic", 0.004], ["air", 0.08], ["foam", 0.14], ["air", 1.05], ["mild", 0.0008]],
-      objects: [rect("tissue", 0.3, 0.6, -0.25, 0.3, "Occupant"), circ("bone", 0.45, 0.02, 0.03, "Occupant"), rect("glass", 0.1, 0.105, 0.35, 0.8, "Window")],
+      objects: [rect("glass", 0.1, 0.105, 0.35, 0.8, "Window"), ...B.human("Occupant", 1, { at: [0.48, -0.2], pose: "sit", face: -1 })],
       info: "Movie myth: car doors are cover. They are 0.8 mm of sheet steel." },
     { id: "engine", cat: "veh", name: "Car engine block", kind: "side", h: 0.6, w: 0.8, len: 0.5, ground: -0.8,
       layers: [["mild", 0.001], ["air", 0.12], ["cast", 0.11], ["air", 0.22], ["cast", 0.03], ["air", 0.1]],
@@ -274,50 +402,50 @@ window.BAL = window.BAL || {};
     { id: "cinder", cat: "struct", name: "Hollow cinder block wall", kind: "side", h: 2.4, w: 3, len: 0.19, ground: -1.2, layers: [["conc", 0.032], ["air", 0.126], ["conc", 0.032]], objects: [] },
     { id: "sandbag", cat: "fort", name: "Sandbag wall with soldier behind", kind: "side", h: 1.2, w: 3, len: 1.4, ground: -0.6,
       layers: [["sand", 0.35], ["air", 0.02], ["sand", 0.35], ["air", 0.7]],
-      objects: [rect("tissue", 0.9, 1.15, -0.2, 0.3, "Soldier"), rect("kev", 0.88, 0.9, -0.15, 0.25, "Soldier")] },
+      objects: B.human("Soldier", 1, { at: [1.08, 0.32], pose: "aim", vest: "soft", helmet: 1 }) },
     { id: "plate", cat: "struct", name: "Steel plate (set thickness and alloy)", kind: "side", h: 1, w: 1, len: 0.05, plate: true,
       layers: [["rha", 0.025]], objects: [], info: "One plate: pick the alloy and thickness under Target." },
     { id: "rcwall", cat: "struct", name: "Reinforced concrete wall (300 mm)", kind: "side", h: 3, w: 4, len: 0.3, ground: -1.5,
       layers: [["rconc", 0.3]], objects: [...rebarRow(0.05, -0.6, 0.6, 0.15, 0.008), ...rebarRow(0.25, -0.6, 0.6, 0.15, 0.008)] },
     { id: "fieldbunker", cat: "fort", name: "Field bunker (sandbags, logs, earth)", kind: "side", h: 1.8, w: 4, len: 4, ground: -0.9,
       layers: [["sand", 0.6], ["wood", 0.25], ["soil", 0.8], ["air", 2.0], ["soil", 1.5]],
-      objects: [rect("tissue", 1.9, 2.15, -0.5, 0.2, "Crew"), rect("tissue", 2.8, 3.05, -0.5, 0.2, "Crew"), rect("ammo", 3.3, 3.6, -0.6, -0.3, "Ammo crate", { ammoW: 20 })] },
+      objects: [rect("ammo", 3.3, 3.6, -0.6, -0.3, "Ammo crate", { ammoW: 20 }), ...B.human("Crew", 1, { at: [2.05, 0.02] }), ...B.human("Crew", 2, { at: [2.9, -0.45], pose: "sit", face: -1 })] },
     { id: "hardbunker", cat: "fort", name: "Hardened command bunker (buried)", kind: "top", h: 0, w: 20, len: 20,
       layers: [["soil", 3], ["rconc", 2], ["air", 3], ["rconc", 1], ["soil", INF]],
-      objects: [...rebarRow(3.1, -3, 3, 0.25, 0.016), ...rebarRow(4.9, -3, 3, 0.25, 0.016), rect("tissue", 7.2, 8.0, -1.5, -1.1, "Staff"), rect("tissue", 7.2, 8.0, 0.8, 1.2, "Staff"), rect("elec", 7.0, 8.0, -0.6, 0.4, "Command post")],
+      objects: [...rebarRow(3.1, -3, 3, 0.25, 0.016), ...rebarRow(4.9, -3, 3, 0.25, 0.016), rect("elec", 7.0, 8.0, -0.6, 0.4, "Command post"), ...B.human("Staff", 1, { at: [7.08, -1.3], orient: "down" }), ...B.human("Staff", 2, { at: [7.08, 1.0], orient: "down", face: -1 })],
       info: "3 m of earth over 2 m of reinforced concrete. Hit from above with a delay fuze." },
     { id: "apc", cat: "veh", name: "Tracked APC side (M113-type)", kind: "side", h: 1.8, w: 4.8, len: 2.7, ground: -1.3, era: true,
       layers: [["alu", 0.038], ["air", 2.4], ["alu", 0.038]],
-      objects: [rect("tissue", 0.4, 0.75, -0.5, 0.3, "Troops"), rect("tissue", 1.4, 1.75, -0.5, 0.3, "Troops"), rect("fuel", 2.0, 2.35, -0.8, -0.2, "Fuel tank"), rect("ammo", 1.0, 1.3, -0.85, -0.55, "Ammo", { ammoW: 5 })],
+      objects: [rect("fuel", 2.0, 2.35, -0.8, -0.2, "Fuel tank"), rect("ammo", 1.0, 1.3, -0.85, -0.55, "Ammo", { ammoW: 5 }), ...B.human("Troops", 1, { at: [0.6, -0.45], pose: "sit", face: -1 }), ...B.human("Troops", 2, { at: [1.6, -0.45], pose: "sit", face: -1 })],
       info: "38 mm of aluminium: stops rifle fire, not much more." },
     { id: "ifv", cat: "veh", name: "IFV side with spaced appliqué", kind: "side", h: 2.0, w: 6.5, len: 3.2, ground: -1.4, era: true,
       layers: [["rha", 0.012], ["air", 0.12], ["alu", 0.03], ["rha", 0.012], ["air", 2.6], ["alu", 0.03]],
-      objects: [rect("tissue", 0.6, 0.95, -0.4, 0.4, "Crew"), rect("tissue", 1.6, 1.95, -0.4, 0.4, "Troops"), rect("ammo", 2.2, 2.6, -0.7, -0.3, "25 mm ammo", { ammoW: 15 }), rect("elec", 1.1, 1.4, 0.4, 0.7, "Turret electronics")] },
+      objects: [rect("ammo", 2.2, 2.6, -0.7, -0.3, "25 mm ammo", { ammoW: 15 }), rect("elec", 1.1, 1.4, 0.4, 0.7, "Turret electronics"), ...B.human("Crew", 1, { at: [0.8, -0.35], pose: "sit", face: -1 }), ...B.human("Troops", 2, { at: [1.8, -0.35], pose: "sit", face: -1 })] },
     { id: "mbtfront", cat: "veh", name: "Tank turret front (composite)", kind: "side", h: 0.8, w: 2.4, len: 4.2, ground: -1.6, era: true,
       layers: [["rha", 0.08], ["cer", 0.2], ["du", 0.05], ["nera", 0.35], ["rha", 0.1], ["air", 1.6], ["rha", 0.02], ["air", 1.1], ["rha", 0.04]],
-      objects: [rect("rha", 0.8, 2.3, -0.12, 0.12, "Main gun breech"), rect("tissue", 1.2, 1.6, 0.2, 0.75, "Gunner"), rect("tissue", 1.9, 2.3, -0.7, -0.15, "Loader"), rect("elec", 0.85, 1.15, 0.35, 0.7, "Fire control"), rect("ammo", 2.85, 3.85, -0.5, 0.4, "Ammo (bustle, blast door)", { ammoW: 80, vent: 1 })],
+      objects: [rect("rha", 0.8, 2.3, -0.12, 0.12, "Main gun breech"), rect("elec", 0.85, 1.15, 0.35, 0.7, "Fire control"), ...B.human("Gunner", 1, { at: [1.45, -0.1], pose: "sit", face: -1 }), ...B.human("Loader", 2, { at: [2.1, -0.4], pose: "sit", face: -1 }), rect("ammo", 2.85, 3.85, -0.5, 0.4, "Ammo (bustle, blast door)", { ammoW: 80, vent: 1 })],
       info: "~0.8 m of steel, ceramic, DU and rubber sandwich: ~700 mm vs darts, ~1,100 mm vs HEAT." },
     { id: "mbtside", cat: "veh", name: "Tank hull side (autoloader carousel)", kind: "side", h: 0.9, w: 6.5, len: 3.4, ground: -0.68, era: true,
       layers: [["rha", 0.01], ["air", 0.45], ["rha", 0.08], ["air", 2.75], ["rha", 0.08]],
-      objects: [circ("rha", 0.25, -0.35, 0.33, "Road wheel"), rect("ammo", 0.9, 2.6, -0.45, -0.25, "Ammo carousel", { ammoW: 160 }), rect("tissue", 1.3, 1.7, -0.15, 0.4, "Gunner"), rect("fuel", 0.65, 0.9, -0.2, 0.35, "Fuel cell"), rect("engine", 2.75, 3.2, -0.4, 0.3, "Transmission")],
+      objects: [circ("rha", 0.25, -0.35, 0.33, "Road wheel"), rect("ammo", 0.9, 2.6, -0.45, -0.25, "Ammo carousel", { ammoW: 160 }), rect("fuel", 0.65, 0.9, -0.2, 0.35, "Fuel cell"), rect("engine", 2.75, 3.2, -0.4, 0.3, "Transmission"), ...B.human("Gunner", 1, { at: [1.5, -0.2], pose: "sit", face: -1 })],
       info: "Shells and charges stored in a ring under the crew: famously prone to cook-off." },
     { id: "glacis", cat: "veh", name: "Tank upper glacis (68 deg)", kind: "side", h: 0.6, w: 2.2, len: 3.0, slope: 68, era: true,
       layers: [["rha", 0.06], ["cer", 0.1], ["rha", 0.05], ["air", 1.8], ["rha", 0.03]],
-      objects: [rect("tissue", 0.6, 1.0, -0.35, 0.15, "Driver"), rect("fuel", 1.2, 1.6, -0.4, 0.2, "Fuel cell")],
+      objects: [rect("fuel", 1.2, 1.6, -0.4, 0.2, "Fuel cell"), ...B.human("Driver", 1, { at: [0.8, -0.28], pose: "sit", face: -1 })],
       info: "Steeply sloped: thin plates with long line-of-sight thickness, and a chance of ricochet." },
     { id: "mbtroof", cat: "veh", name: "Tank roof (top attack)", kind: "top", h: 0, w: 3.6, len: 7,
       layers: [["rha", 0.04], ["air", 1.9], ["rha", 0.03], ["soil", INF]],
-      objects: [rect("tissue", 0.3, 0.9, -0.7, -0.3, "Commander"), rect("tissue", 0.4, 1.0, 0.4, 0.8, "Gunner"), rect("ammo", 1.5, 1.9, -0.9, 0.9, "Ammo carousel", { ammoW: 160 }), rect("elec", 0.2, 0.5, -0.1, 0.25, "Fire control")] },
+      objects: [rect("ammo", 1.5, 1.9, -0.9, 0.9, "Ammo carousel", { ammoW: 160 }), rect("elec", 0.2, 0.5, -0.1, 0.25, "Fire control"), ...B.human("Commander", 1, { at: [1.45, -0.9], pose: "sit", orient: "down" }), ...B.human("Gunner", 2, { at: [1.45, 0.6], pose: "sit", orient: "down", face: -1 })] },
     { id: "belt", cat: "veh", name: "Battleship belt armour", kind: "side", h: 5, w: 120, len: 12, slope: 19,
       layers: [["kc", 0.307], ["mild", 0.022], ["air", 1.6], ["rha", 0.038], ["air", 4.0], ["rha", 0.02], ["air", 6.0]],
-      objects: [rect("water", 2.2, 5.9, -3, -0.4, "Torpedo void"), rect("ammo", 6.5, 11.5, -2.5, 0.8, "Main magazine", { ammoW: 20000 }), rect("tissue", 6.2, 6.5, 1.5, 2.2, "Crew")],
+      objects: [rect("water", 2.2, 5.9, -3, -0.4, "Torpedo void"), rect("ammo", 6.5, 11.5, -2.5, 0.8, "Main magazine", { ammoW: 20000 }), ...B.human("Crew", 1, { at: [6.35, 1.4] })],
       info: "12.1 in of Krupp-type face-hardened steel inclined 19 degrees, with the magazine behind." },
     { id: "ground", cat: "ground", name: "Open ground (soil over rock)", kind: "area", h: 0, w: 1e7, len: 1e7,
       layers: [["soil", 2.5], ["rock", INF]], objects: [] },
     { id: "rock", cat: "ground", name: "Granite bedrock", kind: "area", h: 0, w: 1e7, len: 1e7, layers: [["rock", INF]], objects: [] },
     { id: "town", cat: "ground", name: "Town (houses on soil)", kind: "area", h: 0, w: 1e7, len: 1e7,
       layers: [["soil", 3], ["rock", INF]],
-      objects: (() => { const o = []; for (let k = -6; k <= 6; k++) { const x = k * 14; o.push(rect("brick", -6, 0, x - 4, x - 3.7, "Houses"), rect("brick", -6, 0, x + 3.7, x + 4, "Houses"), rect("wood", -6.3, -6, x - 4.2, x + 4.2, "Houses"), rect("tissue", -1.8, 0, x - 0.2, x + 0.2, "People")); } return o; })(),
+      objects: (() => { const o = []; for (let k = -6; k <= 6; k++) { const x = k * 14; o.push(rect("brick", -6, 0, x - 4, x - 3.7, "Houses"), rect("brick", -6, 0, x + 3.7, x + 4, "Houses"), rect("wood", -6.3, -6, x - 4.2, x + 4.2, "Houses"), ...B.human("People", k + 7, { at: [-0.92, x], orient: "down", face: k & 1 ? 1 : -1 })); } return o; })(),
       info: "A row of two-storey brick houses, each with someone at home." },
     { id: "ocean", cat: "ground", name: "Ocean (4 km deep)", kind: "area", h: 0, w: 1e7, len: 1e7, layers: [["water", 4000], ["rock", INF]], objects: [] },
     { id: "glacier", cat: "ground", name: "Ice sheet (Antarctica)", kind: "area", h: 0, w: 1e7, len: 1e7, layers: [["ice", 2500], ["rock", INF]], objects: [] },
