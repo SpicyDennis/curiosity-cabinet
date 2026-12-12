@@ -13,7 +13,7 @@
     v: 0, mass: 0, dia: 0, alt: 0, dv: 0, ang: 0,
     dz: 0, slope: 0, thick: 1, plateMat: "rha", plateT: 25, era: 0, lateral: 0,
     planet: "earth", h0: 0, dT: 0, wind: 0, windDir: 90, cor: 1, lat: 45, spin: 1, air: 1, ablate: 1, heatProof: 0,
-    zoom: 1, seed: 7, follow: 1, cam: 1, chart: 1,
+    zoom: 1, grid: 512, after: 25, seed: 7, follow: 1, cam: 1, chart: 1,
   };
   const S = Object.assign({}, DEF);
   // Your last settings come back on the next visit; a shared link (#...) wins over them.
@@ -172,13 +172,15 @@
 
   // Display
   const sd = section("View", false);
-  const zoomS = slider(sd, "Detailed simulation area", { ...logU(0.1, 10), fmt: (v) => v < 1 ? "×" + B.sig(1 / v, 2) + " closer" : v > 1 ? "×" + B.sig(v, 2) + " wider" : "auto", round: (v) => Math.abs(Math.log(v)) < 0.08 ? 1 : Math.round(v * 100) / 100 }, () => S.zoom, (v) => { S.zoom = v; changed(); });
+  const zoomS = slider(sd, "Detailed simulation area", { ...logU(0.1, 50), fmt: (v) => v < 1 ? "×" + B.sig(1 / v, 2) + " closer" : v > 1 ? "×" + B.sig(v, 2) + " wider" : "auto", round: (v) => Math.abs(Math.log(v)) < 0.08 ? 1 : Math.round(v * 100) / 100 }, () => S.zoom, (v) => { S.zoom = v; changed(); });
+  const gridSel = select(sd, "Simulation grid (more cells = finer detail, slower)", [[512, "512 × 288 (fast)"], [768, "768 × 432"], [1024, "1024 × 576"], [1536, "1536 × 864 (slow)"], [2048, "2048 × 1152 (very slow, lots of memory)"]], () => S.grid, (v) => { S.grid = +v; changed(); });
+  const afterSel = select(sd, "Aftermath length (heat, melt and falling debris)", [[25, "25 s"], [60, "1 minute"], [300, "5 minutes"], [1800, "30 minutes"]], () => S.after, (v) => { S.after = +v; changed(); });
   const followT = toggle(sd, "Follow the shot: flight → impact → aftermath", () => S.follow, (v) => { S.follow = v; writeHash(); });
   const camT = toggle(sd, "Bullet cam", () => S.cam, (v) => { S.cam = v; writeHash(); layout(); });
   const chartT = toggle(sd, "Speed and height chart", () => S.chart, (v) => { S.chart = v; writeHash(); layout(); });
   const seedS = slider(sd, "Random seed", { min: 1, max: 999, fmt: (v) => String(Math.round(v)), round: Math.round }, () => S.seed, (v) => { S.seed = v; changed(); });
 
-  const all = [wSel, rSel, vS, mS, dS, aimT, aimSeg, elS, muzS, altS, dvS, angS, tSel, distS, dzS, latS, slopeS, thickS, plateSel, plateS, eraT, pSel, h0S, dTS, airS, windS, wdS, corT, latiS, azS, spinT, ablT, hpT, zoomS, followT, camT, chartT, seedS];
+  const all = [wSel, rSel, vS, mS, dS, aimT, aimSeg, elS, muzS, altS, dvS, angS, tSel, distS, dzS, latS, slopeS, thickS, plateSel, plateS, eraT, pSel, h0S, dTS, airS, windS, wdS, corT, latiS, azS, spinT, ablT, hpT, zoomS, gridSel, afterSel, followT, camT, chartT, seedS];
   function syncAll() { for (const c of all) c.sync && c.sync(); onVisibility(); cardFill(); }
   function onRound() { syncAll(); changed(); }
   function onTarget() { onVisibility(); }
@@ -355,7 +357,7 @@
       const lat = (h.type === "face" ? (h.alt - (S.dz || 0) - t.h / 2) : 0);
       scen = {
         round: r, target: tgt, planet: P, v: h.type === "air" ? 0 : h.v, m: h.m, d: h.d, angle: Math.max(-1.5, Math.min(1.55, angle)), hitType: hitType === "air" ? "air" : hitType === "prox" ? "prox" : "hit",
-        lateral: lat, seed: S.seed, fx, Tk: h.T, opts: { era: S.era, thick: S.thick, slope: S.slope, plateMat: S.plateMat, plateT: S.plateT / 1000, zoom: S.zoom },
+        lateral: lat, seed: S.seed, fx, Tk: h.T, opts: { era: S.era, thick: S.thick, slope: S.slope, plateMat: S.plateMat, plateT: S.plateT / 1000, zoom: S.zoom, grid: S.grid, after: S.after },
         pellets: r.pel ? { n: r.pel, R: Math.max(0.004, (r.spr || 0.01) * Math.max(h.s, 1) + 0.01) } : null,
       };
       if (h.type === "air") scen.v = 1;
@@ -445,6 +447,8 @@
       s.Thot > 313 ? ["Hottest material", fmtT(s.Thot)] : null,
       s.molten ? ["Molten now", fmtArea(s.molten * imp.cs * imp.cs) + (s.flowing ? " · flowing" : "")] : null,
       s.recast ? ["Frozen melt", fmtArea(s.recast * imp.cs * imp.cs)] : null,
+      s.nfall ? ["Falling now", s.nfall + (s.nfall === 1 ? " piece" : " pieces")] : null,
+      s.landed ? ["Pieces fallen", String(s.landed)] : null,
       ["Cell size", B.fmtLen(imp.cs)],
     ];
     const sm = imp.summary();
@@ -610,7 +614,7 @@
         if (!o && !m) { tip.style.display = "none"; return; }
         const name = B.MAT[m || o].name + (m && m !== o && o ? ` (was ${B.MAT[o].name})` : m && !o ? "" : "");
         const ph = imp.ph[i], mf = imp.mf[i], Tc = imp.T[i];
-        const melt = m && ph & 1 ? "molten" : m && mf > 0 ? (B.MAT[m].key === "water" ? `boiling (${Math.round(mf * 100)}% gone to steam)` : `melting (${Math.round(mf * 100)}%)`) : m && ph & 2 ? "re-solidified melt" : "";
+        const melt = m && imp.fid[i] ? "falling" : m && ph & 8 ? "loose rubble" : m && ph & 1 ? "molten" : m && mf > 0 ? (B.MAT[m].key === "water" ? `boiling (${Math.round(mf * 100)}% gone to steam)` : `melting (${Math.round(mf * 100)}%)`) : m && ph & 2 ? "re-solidified melt" : "";
         const why = !m ? (f & F.F_PATH ? "punched out by the projectile" : f & F.F_SPALL ? "knocked out by fragments" : f & F.F_MELT ? "melted or vaporised" : f & F.F_BLAST ? "blown away by blast" : f & F.F_CHAR ? "burned away" : "gone") : melt || (f & F.F_BURN ? "burning" : f & F.F_CRACK ? "cracked" : f & F.F_BRUISE ? "bruised / burned" : "intact");
         const tg = imp.tag[i] ? imp.tags[imp.tag[i] - 1].name + " · " : "";
         tip.innerHTML = `${tg}<b>${name}</b><br>${why}${Math.abs(Tc - 293) > 2 ? ` · ${Math.round(Tc - 273.15)} °C` : ""}`;

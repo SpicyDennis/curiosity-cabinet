@@ -2,12 +2,16 @@
 // Typed-array cells (material, integrity, heat, damage flags), a fixed-size particle pool,
 // penetration budgets, ricochet, spall, fragmentation, HEAT jets, ERA, HESH, blast waves with
 // ray-cast shadowing, hypervelocity craters, fire and ammunition cook-off, heat conduction with
-// melting, flowing and re-freezing melt, boiling water and a stopped round cooling. Deterministic, so
-// it can rewind: snapshots every few frames, then re-simulate forward to any frame.
+// melting, flowing and re-freezing melt, boiling water and a stopped round cooling, and gravity on
+// broken structure (loose chunks fall as rigid pieces, rubble slides and piles up). The grid size is
+// chosen per shot. Deterministic, so it can rewind: snapshots (the first full, the rest only the cells
+// that changed) every few frames, then re-simulate forward to any frame.
 window.BAL = window.BAL || {};
 (function (B) {
   "use strict";
-  const W = 512, H = 288, N = W * H, PMAX = 9000, PI = Math.PI;
+  // grid size is chosen per shot (Impact.alloc); these mirror the live instance for the hot loops
+  let W = 512, H = 288, N = W * H;
+  const PMAX = 9000, PI = Math.PI;
   const MAT = B.MAT, NM = MAT.length;
   const TE = new Float32Array(NM), TS = new Float32Array(NM), TJ = new Float32Array(NM), BL = new Float32Array(NM), IGN = new Uint8Array(NM), RHO = new Float32Array(NM);
   const HARD = new Uint8Array(NM), SOFT = new Uint8Array(NM), BRIT = new Uint8Array(NM), ERA = new Uint8Array(NM), AMMO = new Uint8Array(NM), LOOSE = new Uint8Array(NM);
@@ -107,14 +111,7 @@ window.BAL = window.BAL || {};
 
   class Impact {
     constructor() {
-      this.W = W; this.H = H; this.N = N;
-      this.mat = new Uint8Array(N); this.orig = new Uint8Array(N); this.hp = new Uint8Array(N);
-      this.heat = new Uint8Array(N); this.flag = new Uint8Array(N); this.tag = new Uint8Array(N); this.noise = new Uint8Array(N);
-      for (let i = 0; i < N; i++) this.noise[i] = (Math.random() * 255) | 0;
-      // temperature (K), its starting value, melt fraction (for water: the share boiled off), phase bits
-      // (1 = liquid, 2 = re-solidified melt, 4 = free liquid that is no longer held in a tank or layer)
-      this.T = new Float32Array(N); this.Tbase = new Float32Array(N); this.mf = new Float32Array(N); this.ph = new Uint8Array(N);
-      this.acc = new Float32Array(N); this.stamp = new Uint32Array(N); this.stampN = 0;
+      this.alloc(512, 288);
       this.px = new Float32Array(PMAX); this.py = new Float32Array(PMAX); this.vx = new Float32Array(PMAX); this.vy = new Float32Array(PMAX);
       this.life = new Float32Array(PMAX); this.bud = new Float32Array(PMAX); this.kind = new Uint8Array(PMAX); this.pm = new Uint8Array(PMAX);
       this.np = 0;
@@ -123,6 +120,27 @@ window.BAL = window.BAL || {};
       this.s = null;
       this.ready = false;
     }
+
+    // Per-cell arrays for a W x H grid
+    alloc(w, h) {
+      W = w; H = h; N = w * h;
+      this.W = W; this.H = H; this.N = N;
+      this.mat = new Uint8Array(N); this.orig = new Uint8Array(N); this.hp = new Uint8Array(N);
+      this.heat = new Uint8Array(N); this.flag = new Uint8Array(N); this.tag = new Uint8Array(N); this.noise = new Uint8Array(N);
+      for (let i = 0; i < N; i++) this.noise[i] = (Math.random() * 255) | 0;
+      // temperature (K), its starting value, melt fraction (for water: the share boiled off), phase bits
+      // (1 = liquid, 2 = re-solidified melt, 4 = free liquid that is no longer held in a tank or layer,
+      //  8 = loose rubble that falls and slides like sand)
+      this.T = new Float32Array(N); this.Tbase = new Float32Array(N); this.mf = new Float32Array(N); this.ph = new Uint8Array(N);
+      this.acc = new Float32Array(N); this.stamp = new Uint32Array(N); this.stampN = 0;
+      // gravity: cells the structure hangs from, the falling chunk each cell belongs to (0 = none),
+      // and scratch space for flood fills
+      this.anch = new Uint8Array(N); this.fid = new Uint16Array(N);
+      this.mark = new Uint32Array(N); this.markN = 0; this.q = new Int32Array(N);
+      this.fcells = {};
+      this.base = null;
+    }
+    use() { W = this.W; H = this.H; N = this.N; }
 
     // ------------------------------------------------------------------ RNG
     rnd() {
@@ -136,11 +154,14 @@ window.BAL = window.BAL || {};
     // ------------------------------------------------------------------ setup
     setup(sc) {
       this.sc = sc;
+      const gw = Math.max(256, Math.min(2048, Math.round((sc.opts && sc.opts.grid) || 512))), gh = Math.round(gw * 9 / 16);
+      if (gw !== this.W || gh !== this.H) this.alloc(gw, gh); else this.use();
       const r = sc.round, tg = sc.target, s = {};
       this.s = s;
       s.seed = sc.seed || 12345; s.t = 0; s.frame = 0; s.nextId = 1; s.events = []; s.done = false; s.slow = false; s.fireAcc = 0;
       s.blasts = []; s.crater = null; s.wave = null; s.jet = null; s.fuze = -1; s.cook = {}; s.flash = 0; s.flashX = 0; s.flashY = 0; s.deep = 0; s.cont = null;
       s.box = [W, H, -1, -1]; s.lbox = [W, H, -1, -1]; s.flowing = 0; s.molten = 0; s.recast = 0; s.Thot = TA; s.said = {};
+      s.hk = 1; s.fall = {}; s.nfall = 0; s.fallN = 0; s.dirty = 0; s.lastChk = -1; s.landed = 0;
       // Layers (ERA, thickness scale, plate options)
       let layers = tg.layers.map((l) => [l[0], l[1]]);
       if (tg.plate) layers = [[sc.opts.plateMat || "rha", sc.opts.plateT || 0.025]];
@@ -225,6 +246,12 @@ window.BAL = window.BAL || {};
       // Rasterise
       this.raster(objects, layers, sc.lateral || 0);
       this.thermSetup();
+      this.supportSetup();
+      const PL = sc.planet;
+      this.g = PL && PL.GM ? PL.GM / (PL.R * PL.R) : 9.81;
+      this.after = Math.max(25, (sc.opts && sc.opts.after) || 25);
+      this.chkInt = 0.02 * N / 147456; // a full support check costs a pass over the grid
+      this.fcells = {};
       // Projectile
       const startBack = Math.min(Px / Math.max(dir[0], 0.05), Py / Math.max(dir[1], 0.05), 0.12 * W) * 0.9;
       const pr = {
@@ -268,6 +295,7 @@ window.BAL = window.BAL || {};
       this.crater0 = crater;
       this.snaps = [];
       this.snapEvery = 8;
+      this.base = null;
       this.ready = true;
       this.snapshot();
       return this;
@@ -495,16 +523,21 @@ window.BAL = window.BAL || {};
       present[MID.water] = present[MID.water] || present[MID.ice];
       let amax = 0;
       for (let m = 1; m < NM; m++) if (present[m]) amax = Math.max(amax, KC[m] / CV[m]);
-      const c = amax * HEAT_DT / (cs * cs);
-      this.nsub = c < 1e-5 ? 0 : Math.min(4, Math.ceil(c / 0.2));
-      const dts = HEAT_DT / Math.max(1, this.nsub);
-      this.G = new Float32Array(NM * NM);
-      for (let a = 1; a < NM; a++) for (let b = 1; b < NM; b++) {
-        const kh = 2 * KC[a] * KC[b] / (KC[a] + KC[b]);
-        this.G[a * NM + b] = Math.min(kh * dts / (cs * cs), 0.2 * Math.min(CV[a], CV[b]));
-      }
-      this.LOSS = new Float32Array(NM);
-      for (let m = 1; m < NM; m++) this.LOSS[m] = HEAT_DT / (CV[m] * cs);
+      // tables for the normal heat step and for the 8x longer one used late in a long aftermath
+      const tab = (hk, cap) => {
+        const dt = HEAT_DT * hk, c = amax * dt / (cs * cs);
+        const nsub = c < 1e-5 ? 0 : Math.min(cap, Math.ceil(c / 0.2)), dts = dt / Math.max(1, nsub);
+        const G = new Float32Array(NM * NM), LOSS = new Float32Array(NM);
+        for (let a = 1; a < NM; a++) for (let b = 1; b < NM; b++) {
+          const kh = 2 * KC[a] * KC[b] / (KC[a] + KC[b]);
+          G[a * NM + b] = Math.min(kh * dts / (cs * cs), 0.2 * Math.min(CV[a], CV[b]));
+        }
+        for (let m = 1; m < NM; m++) LOSS[m] = dt / (CV[m] * cs);
+        return { nsub, G, LOSS };
+      };
+      const t1 = tab(1, 4), t8 = tab(8, 8);
+      this.nsub = t1.nsub; this.G = t1.G; this.LOSS = t1.LOSS;
+      this.nsub8 = t8.nsub; this.G8 = t8.G; this.LOSS8 = t8.LOSS;
     }
     hitTag(i, how) { const t = this.tag[i]; if (!t) return; const st = this.s.tags[t - 1]; if (how === 1) st.hit++; else if (how === 2) st.burned++; else st.inj++; }
 
@@ -514,19 +547,23 @@ window.BAL = window.BAL || {};
       this.mat[i] = 0; this.hp[i] = 0; this.flag[i] |= fl; this.mf[i] = 0; this.ph[i] = 0;
       // liquid next to the new gap can now run into it
       const x = i % W, y = (i / W) | 0;
-      if ((x > 0 && this.isLiq(i - 1)) || (x < W - 1 && this.isLiq(i + 1)) || (y > 0 && this.isLiq(i - W)) || (y < H - 1 && this.isLiq(i + W))) this.wake(x, y);
+      if ((x > 0 && this.flows(i - 1)) || (x < W - 1 && this.flows(i + 1)) || (y > 0 && this.flows(i - W)) || (y < H - 1 && this.flows(i + W))) this.wake(x, y);
+      this.s.dirty = 1;
     }
+    flows(j) { return this.isLiq(j) || (this.ph[j] & 8); }
 
     // ------------------------------------------------------------------ stepping
     frame(speed) {
       if (!this.ready || this.s.done) return 0;
+      this.use();
       const s = this.s;
       const want = (s.slow ? 1 / 30 : s.baseFrame) * (speed || 1);
       let simT = 0, n = 0;
-      const cap = s.slow ? 40 : 260;
-      this.passes = 12;
+      // the aftermath may run faster than 1x (up to 8x the steps) so long cool-downs can be watched
+      const cap = s.slow ? Math.round(40 * Math.max(1, Math.min(8, speed || 1))) : Math.round(260 * Math.sqrt(Math.max(1, W / 512)));
+      this.passes = s.slow ? cap : 12;
       while (simT < want && n < cap && !s.done) {
-        const dt = s.slow ? s.dtSlow : s.dtFast;
+        const dt = s.slow ? s.dtSlow * s.hk : s.dtFast;
         this.step(dt); simT += dt; n++;
       }
       this.limited = n >= cap && simT < want;
@@ -551,18 +588,28 @@ window.BAL = window.BAL || {};
       s.fireAcc += dt;
       // heat passes keep to their 4 ms of simulated time; when a frame takes big steps (blast waves on
       // metre-sized cells) at most a dozen run per frame and the rest of the time is dropped
-      if (s.fireAcc >= HEAT_DT) {
-        s.fireAcc -= HEAT_DT;
-        if (s.fireAcc > HEAT_DT) s.fireAcc = HEAT_DT;
-        if (this.passes-- > 0) { this.stepHeat(); this.stepLiquid(); }
+      const HD = HEAT_DT * s.hk;
+      if (s.fireAcc >= HD) {
+        s.fireAcc -= HD;
+        if (s.fireAcc > HD) s.fireAcc = HD;
+        if (this.passes-- > 0) {
+          this.stepHeat();
+          if (s.dirty && s.t - s.lastChk >= this.chkInt) this.checkSupport();
+          if (s.nfall) this.stepFall();
+          this.stepLiquid();
+        }
       }
       const busy = s.p.on || (s.jet && s.jet.on) || fast || s.blasts.some((b) => !b.done) || (s.crater && !s.crater.done) || (s.wave && !s.wave.done) || s.jetAt || s.fuze >= 0;
       if (!busy && !s.slow) { s.slow = true; s.slowStart = s.t; }
       if (busy && s.slow) s.slow = false;
+      if (!s.slow) s.hk = 1;
       if (s.slow) {
         const pend = Object.values(s.cook).some((c) => !c.done);
-        if (!pend && (!s.burning || s.t - s.slowStart > 12) && this.np === 0 && !s.flowing && !s.molten && s.Thot < 373 && !s.pHot) s.done = true; // hot things keep it running to watch them cool
-        if (s.t - (s.slowStart || 0) > 25) s.done = true;
+        const lim = this.after;
+        // late in a long aftermath, with only slow cooling left, heat takes 8x longer steps
+        s.hk = s.t - s.slowStart > 25 && !pend && !this.np && !s.nfall && !s.flowing && !s.burning && !s.dirty && s.lbox[2] < 0 ? 8 : 1;
+        if (!pend && (!s.burning || s.t - s.slowStart > (lim > 25 ? lim : 12)) && this.np === 0 && !s.flowing && !s.molten && !s.nfall && !s.dirty && s.Thot < 373 && !s.pHot) s.done = true; // hot or moving things keep it running
+        if (s.t - (s.slowStart || 0) > lim) s.done = true;
       }
     }
 
@@ -1255,8 +1302,8 @@ window.BAL = window.BAL || {};
       const { heat, mat, flag, hp, T, Tbase, mf, ph, acc } = this;
       const x0 = Math.max(0, b[0] - 1), x1 = Math.min(W - 1, b[2] + 1), y0 = Math.max(0, b[1] - 1), y1 = Math.min(H - 1, b[3] + 1);
       // conduction
-      const G = this.G;
-      for (let sub = 0; sub < this.nsub; sub++) {
+      const big = s.hk > 1, G = big ? this.G8 : this.G, nsub = big ? this.nsub8 : this.nsub;
+      for (let sub = 0; sub < nsub; sub++) {
         for (let y = y0; y <= y1; y++) {
           for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
             const m = mat[i];
@@ -1269,7 +1316,7 @@ window.BAL = window.BAL || {};
         for (let y = y0; y <= y1; y++) for (let x = x0, i = y * W + x0; x <= x1; x++, i++) if (acc[i] !== 0) { T[i] += acc[i] / CV[mat[i]]; acc[i] = 0; }
       }
       // everything else, cell by cell
-      const LOSS = this.LOSS, ICE = MID.ice, WATER = MID.water;
+      const LOSS = big ? this.LOSS8 : this.LOSS, AIRK = big ? 0.784 : 0.97, ICE = MID.ice, WATER = MID.water;
       let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, burning = 0, molten = 0, hot = TA;
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
@@ -1347,7 +1394,7 @@ window.BAL = window.BAL || {};
               if (t > hot) hot = t;
             }
           }
-          if (!m) t = TA + (t - TA) * 0.97; // hot gas mixes away in a fraction of a second
+          if (!m) t = TA + (t - TA) * AIRK; // hot gas mixes away in a fraction of a second
           const dev = t - Tbase[i];
           if (dev > 0.5 || dev < -0.5 || mf[i] > 0 || (flag[i] & F_BURN)) {
             T[i] = t; heat[i] = dispT(t);
@@ -1398,7 +1445,7 @@ window.BAL = window.BAL || {};
           }
         }
         const mj = this.mat[j], Tm = p.Tk - sw / sC;
-        let Q = 4 * PI * KC[mj] * r * (p.Tk - Tm) * HEAT_DT;
+        let Q = 4 * PI * KC[mj] * r * (p.Tk - Tm) * HEAT_DT * this.s.hk;
         const lim = sw * C / (C + sC); // no further than a common temperature
         if (Math.abs(Q) > Math.abs(lim)) Q = lim;
         if (sw !== 0) {
@@ -1423,7 +1470,7 @@ window.BAL = window.BAL || {};
       const s = this.s, lb = s.lbox;
       if (lb[2] < 0) { s.flowing = 0; return; }
       const { mat, orig, mf, ph } = this;
-      const base = 3 * HEAT_DT / this.cs, tick = ++this.stampN, st = this.stamp;
+      const base = 3 * HEAT_DT / this.cs, gbase = 10 * HEAT_DT / this.cs, tick = ++this.stampN, st = this.stamp;
       const dir = (s.frame & 1) ? 1 : -1;
       let nx0 = W, ny0 = H, nx1 = -1, ny1 = -1, moved = 0;
       const open = (j, held) => mat[j] === 0 && (!held || orig[j] !== 0);
@@ -1434,7 +1481,13 @@ window.BAL = window.BAL || {};
           if (st[i] === tick) continue;
           const m = mat[i];
           if (!m) continue;
-          if (!(LIQ[m] || (TM[m] && mf[i] >= 1))) continue;
+          if (!(LIQ[m] || (TM[m] && mf[i] >= 1))) {
+            if (ph[i] & 8) {
+              const r = this.stepGrain(i, x0, y, gbase, tick);
+              if (r >= 0) { const gx = r % W, gy = (r / W) | 0; if (gx < nx0) nx0 = gx; if (gy < ny0) ny0 = gy; if (gx > nx1) nx1 = gx; if (gy > ny1) ny1 = gy; moved++; }
+            }
+            continue;
+          }
           const held = LIQ[m] && !(ph[i] & 4);
           let x = x0, yy = y, any = false;
           let n = base * FLOW[m];
@@ -1470,10 +1523,206 @@ window.BAL = window.BAL || {};
       s.flowing = 1;
       if (moved && !s.said.flow && s.molten) this.say("flow", "Molten material is running and pooling");
     }
+    // A loose grain of rubble: falls, sinks through lighter liquid, or slides off diagonally.
+    // Returns where it ended up if it moved or could still move, else -1.
+    stepGrain(i, x, y, gbase, tick) {
+      const { mat, orig } = this, st = this.stamp, m = mat[i];
+      let n = gbase;
+      n = Math.min(8, (n | 0) + (this.rnd() < n - (n | 0) ? 1 : 0));
+      let any = false;
+      for (let step = 0; ; step++) {
+        if (y >= H - 1) {
+          if (orig[i]) break; // the ground goes on below the view
+          if (step >= n) { any = true; break; }
+          this.dropOut(i); return i;
+        }
+        const dn = i + W, md = mat[dn];
+        let j = -1;
+        if (!md || (this.isLiq(dn) && RHO[md] < RHO[m])) j = dn;
+        else {
+          const d = this.rnd() < 0.5 ? -1 : 1;
+          if (x + d >= 0 && x + d < W && !mat[dn + d] && !mat[i + d]) j = dn + d;
+          else if (x - d >= 0 && x - d < W && !mat[dn - d] && !mat[i - d]) j = dn - d;
+        }
+        if (j < 0) break;
+        any = true;
+        if (step >= n) break;
+        this.moveCell(i, j);
+        st[j] = tick; i = j; x = j % W; y = (j / W) | 0;
+      }
+      return any ? i : -1;
+    }
+    // a cell carried out of the bottom of the view, into open air below
+    dropOut(i) {
+      this.mat[i] = 0; this.hp[i] = 0; this.ph[i] = 0; this.mf[i] = 0; this.tag[i] = 0; this.fid[i] = 0; this.heat[i] = 0;
+      this.T[i] = this.Tbase[i];
+      if (!this.s.said.out) this.say("out", "Debris fell out of the bottom of the view");
+    }
+
+    // ------------------------------------------------------------------ gravity on broken structure
+    // Solid cells conduct support to each other. The structure hangs from the edges of the view (it
+    // goes on beyond them; the sky edge only if nothing else holds a piece), and a free-standing
+    // object rests on its lowest cells. The grid is a 2D slice through the shot, so a narrow hole
+    // punched by the projectile or fragments is a tunnel with material all round it in 3D: support
+    // carries across it. Blasts, craters, melting and burning clear whole regions and break it.
+    solid(j) { return this.mat[j] && !this.fid[j] && !this.isLiq(j); }
+    supportSetup() {
+      const { anch, q, mark } = this;
+      anch.fill(0); this.fid.fill(0);
+      const tick = ++this.markN;
+      for (let s0 = 0; s0 < N; s0++) {
+        if (mark[s0] === tick || !this.solid(s0)) continue;
+        let h = 0, t = 0, sides = false, top = false, maxY = -1;
+        q[t++] = s0; mark[s0] = tick;
+        while (h < t) {
+          const i = q[h++], x = i % W, y = (i / W) | 0;
+          if (x === 0 || x === W - 1 || y === H - 1) sides = true;
+          if (y === 0) top = true;
+          if (y > maxY) maxY = y;
+          if (x > 0 && mark[i - 1] !== tick && this.solid(i - 1)) { mark[i - 1] = tick; q[t++] = i - 1; }
+          if (x < W - 1 && mark[i + 1] !== tick && this.solid(i + 1)) { mark[i + 1] = tick; q[t++] = i + 1; }
+          if (y > 0 && mark[i - W] !== tick && this.solid(i - W)) { mark[i - W] = tick; q[t++] = i - W; }
+          if (y < H - 1 && mark[i + W] !== tick && this.solid(i + W)) { mark[i + W] = tick; q[t++] = i + W; }
+        }
+        for (let k = 0; k < t; k++) {
+          const i = q[k], x = i % W, y = (i / W) | 0;
+          if (sides ? (x === 0 || x === W - 1 || y === H - 1) : top ? y === 0 : y === maxY) anch[i] = 1;
+        }
+      }
+    }
+    checkSupport() {
+      const s = this.s, { mat, orig, anch, q, mark, flag, fid, ph } = this;
+      s.dirty = 0; s.lastChk = s.t;
+      const sup = ++this.markN;
+      const BOND = F_PATH | F_SPALL, BREAK = F_BLAST | F_MELT;
+      const link = (j) => mat[j] ? !fid[j] && !this.isLiq(j) : orig[j] && (flag[j] & BOND) && !(flag[j] & BREAK);
+      let t = 0;
+      const bot = (H - 1) * W;
+      for (let i = 0; i < N; i++) {
+        if (!link(i)) continue;
+        let seed = anch[i];
+        if (!seed && mat[i]) {
+          if (i >= bot) seed = orig[i]; // resting on the ground that goes on below the view
+          else { const j = i + W; seed = this.isLiq(j) && RHO[mat[j]] > RHO[mat[i]] ? 1 : 0; } // floating
+        }
+        if (seed) { mark[i] = sup; q[t++] = i; }
+      }
+      let h = 0;
+      while (h < t) {
+        const i = q[h++], x = i % W, y = (i / W) | 0;
+        if (x > 0 && mark[i - 1] !== sup && link(i - 1)) { mark[i - 1] = sup; q[t++] = i - 1; }
+        if (x < W - 1 && mark[i + 1] !== sup && link(i + 1)) { mark[i + 1] = sup; q[t++] = i + 1; }
+        if (y > 0 && mark[i - W] !== sup && link(i - W)) { mark[i - W] = sup; q[t++] = i - W; }
+        if (y < H - 1 && mark[i + W] !== sup && link(i + W)) { mark[i + W] = sup; q[t++] = i + W; }
+      }
+      // whatever solid is left unsupported comes loose, one piece per connected group
+      const lo = ++this.markN;
+      const free = (j) => mat[j] && mark[j] !== sup && mark[j] !== lo && !fid[j] && !(ph[j] & 8) && !this.isLiq(j);
+      for (let s0 = 0; s0 < N; s0++) {
+        if (!free(s0)) continue;
+        h = 0; t = 0; q[t++] = s0; mark[s0] = lo;
+        let rho = 0, brit = 0, loose = 0;
+        while (h < t) {
+          const i = q[h++], x = i % W, y = (i / W) | 0, m = mat[i];
+          rho += RHO[m]; brit += BRIT[m]; loose += LOOSE[m];
+          if (x > 0 && free(i - 1)) { mark[i - 1] = lo; q[t++] = i - 1; }
+          if (x < W - 1 && free(i + 1)) { mark[i + 1] = lo; q[t++] = i + 1; }
+          if (y > 0 && free(i - W)) { mark[i - W] = lo; q[t++] = i - W; }
+          if (y < H - 1 && free(i + W)) { mark[i + W] = lo; q[t++] = i + W; }
+        }
+        if (t <= 4 || loose * 2 > t) this.toGrains(q.subarray(0, t));
+        else {
+          let id = s.fallN;
+          do { id = (id % 65535) + 1; } while (s.fall[id]);
+          s.fallN = id;
+          const cells = q.slice(0, t).sort().reverse(); // lowest rows first
+          for (let k = 0; k < t; k++) fid[cells[k]] = id;
+          this.fcells[id] = cells;
+          s.fall[id] = { v: 0, sub: 0, rho: rho / t, brit: brit * 2 > t ? 1 : 0 };
+          s.nfall++;
+        }
+        this.say("loose", "Pieces broke loose from the structure and are falling");
+      }
+    }
+    toGrains(cells) {
+      for (let k = 0; k < cells.length; k++) {
+        const i = cells[k];
+        this.ph[i] |= 8; this.fid[i] = 0;
+        this.wake(i % W, (i / W) | 0);
+      }
+    }
+    // Falling chunks move as rigid bodies under gravity, lowest first, and stop on whatever is below.
+    stepFall() {
+      const s = this.s, cs = this.cs, dt = HEAT_DT, g = this.g, { mat, fid, orig } = this;
+      const ids = Object.keys(s.fall).map(Number);
+      ids.sort((a, b) => this.fcells[b][0] - this.fcells[a][0] || a - b);
+      for (const id of ids) {
+        const c = s.fall[id];
+        let cells = this.fcells[id];
+        c.v += g * dt; c.sub += c.v * dt / cs;
+        const want = Math.min(c.sub | 0, H);
+        if (want < 1) continue;
+        c.sub -= want;
+        let d = want, other = 0, out = false, wet = false;
+        for (let k = 0; k < cells.length && d > 0; k++) {
+          const i = cells[k], y = (i / W) | 0;
+          if (y < H - 1 && fid[i + W] === id) continue; // not a bottom face
+          for (let t2 = 1; t2 <= d; t2++) {
+            if (y + t2 >= H) { if (orig[bot(i)]) d = t2 - 1; else out = true; break; }
+            const j = i + t2 * W, m = mat[j];
+            if (!m || fid[j] === id) continue;
+            if (fid[j]) { d = t2 - 1; other = fid[j]; break; }
+            if (this.isLiq(j) && RHO[m] < c.rho) { wet = true; continue; }
+            d = t2 - 1; break;
+          }
+        }
+        if (d > 0) {
+          let gone = 0, x0 = W, x1 = -1, y0 = H, y1 = -1;
+          for (let k = 0; k < cells.length; k++) {
+            const i = cells[k], j = i + d * W;
+            if (j >= N) { this.dropOut(i); cells[k] = -1; gone++; continue; }
+            this.moveCell(i, j); cells[k] = j;
+            const x = j % W, y = (j / W) | 0;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+          if (gone) { cells = cells.filter((i) => i >= 0); this.fcells[id] = cells; }
+          if (!cells.length) { delete s.fall[id]; delete this.fcells[id]; s.nfall--; continue; }
+          this.wake(x0, Math.max(0, y0 - d)); this.wake(x1, y1); // liquid and rubble can fill in behind it
+          if (wet) c.v *= 0.6; // water drag
+        }
+        if (d < want && !out) {
+          if (other) { const o = s.fall[other]; c.v = Math.min(c.v, o ? o.v : 0); c.sub = 0; continue; }
+          this.land(id, c);
+        }
+      }
+      function bot(i) { return (H - 1) * W + (i % W); }
+    }
+    land(id, c) {
+      const s = this.s, cells = this.fcells[id];
+      for (let k = 0; k < cells.length; k++) this.fid[cells[k]] = 0;
+      if (c.brit && c.v > 6) { // brittle chunks shatter into rubble that piles up
+        for (let k = 0; k < cells.length; k++) this.flag[cells[k]] |= F_CRACK;
+        this.toGrains(cells);
+        this.say("shatter", "A falling chunk shattered on landing");
+      } else if (c.brit && c.v > 2.5) {
+        const yb = (cells[0] / W) | 0;
+        for (let k = 0; k < cells.length; k++) if (yb - ((cells[k] / W) | 0) < 3) this.flag[cells[k]] |= F_CRACK;
+      }
+      delete s.fall[id]; delete this.fcells[id]; s.nfall--; s.landed++;
+      s.dirty = 1;
+      this.say("landed", "Fallen pieces landed and piled up");
+    }
+    // chunk cell lists are not stored in snapshots; rebuild them from the per-cell ids
+    rebuildFalls() {
+      this.fcells = {};
+      const lists = {}, fid = this.fid;
+      for (let i = N - 1; i >= 0; i--) { const f = fid[i]; if (f) (lists[f] || (lists[f] = [])).push(i); }
+      for (const k in lists) this.fcells[k] = Int32Array.from(lists[k]);
+    }
     moveCell(i, j) {
       const MF = F_CHAR | F_CRACK | F_BURN | F_BRUISE;
       const sw = (a) => { const t = a[i]; a[i] = a[j]; a[j] = t; };
-      sw(this.mat); sw(this.hp); sw(this.T); sw(this.mf); sw(this.ph); sw(this.tag); sw(this.heat);
+      sw(this.mat); sw(this.hp); sw(this.T); sw(this.mf); sw(this.ph); sw(this.tag); sw(this.heat); sw(this.fid);
       const fi = this.flag[i], fj = this.flag[j];
       this.flag[j] = (fj & ~MF) | (fi & MF);
       this.flag[i] = (fi & ~MF) | (fj & MF) | (this.ph[j] & 1 ? F_MELT : 0);
@@ -1507,36 +1756,49 @@ window.BAL = window.BAL || {};
     snapshot() {
       const s = this.s, n = this.np;
       const snap = {
-        frame: s.frame, s: JSON.stringify(s),
-        mat: this.mat.slice(), hp: this.hp.slice(), heat: this.heat.slice(), flag: this.flag.slice(), np: n,
+        frame: s.frame, s: JSON.stringify(s), np: n,
         P: [this.px.slice(0, n), this.py.slice(0, n), this.vx.slice(0, n), this.vy.slice(0, n), this.life.slice(0, n), this.bud.slice(0, n), this.kind.slice(0, n), this.pm.slice(0, n)],
-        ph: this.ph.slice(), tb: null,
       };
-      // temperatures and melt fractions only inside the box of cells that are off their starting values
-      const b = s.box;
-      if (b[2] >= 0) {
-        const w = b[2] - b[0] + 1, h = b[3] - b[1] + 1, Tc = new Float32Array(w * h), Mc = new Float32Array(w * h);
-        for (let y = 0; y < h; y++) { const r0 = (b[1] + y) * W + b[0]; Tc.set(this.T.subarray(r0, r0 + w), y * w); Mc.set(this.mf.subarray(r0, r0 + w), y * w); }
-        snap.tb = [b[0], b[1], w, h]; snap.T = Tc; snap.mf = Mc;
-      }
+      // cell state: the first snapshot keeps it all, later ones only the cells that differ from it
+      // (temperature and melt fraction are compared with their starting values)
+      const A = this.cellArrays(), TT = this.T, Tb = this.Tbase, MF = this.mf;
+      if (!this.base) { this.base = A.map((a) => a.slice()); }
+      const q = this.q, b = this.base, [a0, a1, a2, a3, a4, a5, a6] = A, [b0, b1, b2, b3, b4, b5, b6] = b;
+      let c = 0;
+      for (let i = 0; i < N; i++) if (TT[i] !== Tb[i] || MF[i] !== 0 || a0[i] !== b0[i] || a1[i] !== b1[i] || a2[i] !== b2[i] || a3[i] !== b3[i] || a4[i] !== b4[i] || a5[i] !== b5[i] || a6[i] !== b6[i]) q[c++] = i;
+      const idx = q.slice(0, c);
+      snap.idx = idx;
+      snap.vals = A.concat([TT, MF]).map((a) => { const v = new a.constructor(c); for (let k = 0; k < c; k++) v[k] = a[idx[k]]; return v; });
+      snap.bytes = c * 19 + snap.s.length * 2 + n * 30 + 200;
       this.snaps.push(snap);
-      if (this.snaps.length > 70) { this.snaps = this.snaps.filter((x, k) => k % 2 === 0 || k === this.snaps.length - 1); this.snapEvery *= 2; }
+      // keep at most 70 snapshots and about 160 MB of them: past that, drop every other one and take
+      // them half as often (rewinding then re-simulates a little further)
+      const tot = () => this.snaps.reduce((a, x) => a + x.bytes, 0);
+      while (this.snaps.length > 2 && (this.snaps.length > 70 || tot() > 160e6)) {
+        const L = this.snaps.length;
+        this.snaps = this.snaps.filter((x, k) => k % 2 === 0 || k === L - 1); this.snapEvery *= 2;
+      }
     }
     restore(snap) {
+      this.use();
       this.s = JSON.parse(snap.s);
-      this.mat.set(snap.mat); this.hp.set(snap.hp); this.heat.set(snap.heat); this.flag.set(snap.flag);
-      this.ph.set(snap.ph); this.T.set(this.Tbase); this.mf.fill(0);
-      if (snap.tb) {
-        const [bx, by, w, h] = snap.tb;
-        for (let y = 0; y < h; y++) { const r0 = (by + y) * W + bx; this.T.set(snap.T.subarray(y * w, y * w + w), r0); this.mf.set(snap.mf.subarray(y * w, y * w + w), r0); }
+      this.T.set(this.Tbase); this.mf.fill(0);
+      const A = this.cellArrays().concat([this.T, this.mf]), idx = snap.idx;
+      for (let k = 0; k < A.length; k++) {
+        const a = A[k], v = snap.vals[k];
+        if (k < 7) a.set(this.base[k]);
+        for (let j = 0; j < idx.length; j++) a[idx[j]] = v[j];
       }
       const n = snap.np; this.np = n;
-      const A = [this.px, this.py, this.vx, this.vy, this.life, this.bud, this.kind, this.pm];
-      for (let k = 0; k < 8; k++) A[k].set(snap.P[k]);
+      const P = [this.px, this.py, this.vx, this.vy, this.life, this.bud, this.kind, this.pm];
+      for (let k = 0; k < 8; k++) P[k].set(snap.P[k]);
+      this.rebuildFalls();
     }
+    cellArrays() { return [this.mat, this.hp, this.heat, this.flag, this.ph, this.tag, this.fid]; }
     // Rewind or fast-forward to a frame number (re-simulating from the nearest snapshot)
     seek(frame, speed) {
       if (frame < 0) frame = 0;
+      this.use();
       let best = this.snaps[0];
       for (const sn of this.snaps) if (sn.frame <= frame && sn.frame >= best.frame) best = sn;
       if (frame < this.s.frame || best.frame > this.s.frame) {
@@ -1546,7 +1808,7 @@ window.BAL = window.BAL || {};
       }
       const saveSnap = this.snapshot; this.snapshot = () => {};
       let guard = 0;
-      while (this.s.frame < frame && !this.s.done && guard++ < 5000) this.frame(speed);
+      while (this.s.frame < frame && !this.s.done && guard++ < 200000) this.frame(speed);
       this.snapshot = saveSnap;
     }
     maxFrame() { return Math.max(this.s.frame, ...this.snaps.map((x) => x.frame)); }

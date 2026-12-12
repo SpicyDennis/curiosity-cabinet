@@ -26,7 +26,7 @@ window.BAL = window.BAL || {};
   let offCanvas = null, offCtx = null, img = null, buf = null;
   B.drawImpact = function (ctx, imp, view, cw, ch) {
     const W = imp.W, H = imp.H, N = W * H;
-    if (!offCanvas) { offCanvas = document.createElement("canvas"); offCanvas.width = W; offCanvas.height = H; offCtx = offCanvas.getContext("2d"); img = offCtx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); }
+    if (!offCanvas || offCanvas.width !== W || offCanvas.height !== H) { offCanvas = document.createElement("canvas"); offCanvas.width = W; offCanvas.height = H; offCtx = offCanvas.getContext("2d"); img = offCtx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); }
     const { mat, orig, flag, heat, hp, noise, T, ph } = imp;
     const { F_PATH, F_CHAR, F_SPALL, F_CRACK, F_BURN, F_BRUISE, F_MELT, F_BLAST } = F();
     const mode = view.mode, t = imp.s.t;
