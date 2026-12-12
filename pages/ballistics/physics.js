@@ -91,15 +91,15 @@ window.BAL = window.BAL || {};
   B.vEq = (m, v) => Math.sqrt(2 * B.ke(m, v) / m);
 
   class Track {
-    constructor(n) { this.n = 0; this.cap = n; this.t = new Float64Array(n); this.x = new Float64Array(n); this.y = new Float64Array(n); this.z = new Float64Array(n); this.v = new Float64Array(n); this.alt = new Float64Array(n); this.mach = new Float64Array(n); this.m = new Float64Array(n); this.s = new Float64Array(n); }
-    push(t, x, y, z, v, alt, mach, m, s) {
+    constructor(n) { this.n = 0; this.cap = n; this.t = new Float64Array(n); this.x = new Float64Array(n); this.y = new Float64Array(n); this.z = new Float64Array(n); this.v = new Float64Array(n); this.alt = new Float64Array(n); this.mach = new Float64Array(n); this.m = new Float64Array(n); this.s = new Float64Array(n); this.T = new Float64Array(n); }
+    push(t, x, y, z, v, alt, mach, m, s, T) {
       if (this.n === this.cap) {
         const c = this.cap * 2;
-        for (const k of ["t", "x", "y", "z", "v", "alt", "mach", "m", "s"]) { const a = new Float64Array(c); a.set(this[k]); this[k] = a; }
+        for (const k of ["t", "x", "y", "z", "v", "alt", "mach", "m", "s", "T"]) { const a = new Float64Array(c); a.set(this[k]); this[k] = a; }
         this.cap = c;
       }
       const i = this.n++;
-      this.t[i] = t; this.x[i] = x; this.y[i] = y; this.z[i] = z; this.v[i] = v; this.alt[i] = alt; this.mach[i] = mach; this.m[i] = m; this.s[i] = s;
+      this.t[i] = t; this.x[i] = x; this.y[i] = y; this.z[i] = z; this.v[i] = v; this.alt[i] = alt; this.mach[i] = mach; this.m[i] = m; this.s[i] = s; this.T[i] = T;
     }
   }
 
@@ -121,6 +121,11 @@ window.BAL = window.BAL || {};
     let A = PI * spread * spread / 4;
     const strength = cfg.str || 2e9, rhoP = cfg.rp || 7850, Qstar = cfg.Q || 8e6;
     const ablate = cfg.ablate !== false, CH = cfg.CH || 0.02;
+    // Body temperature (K), lumped: the boundary layer brings heat in at the recovery temperature,
+    // the surface radiates it away. Stanton number ~0.001 averaged over a slender body.
+    // cp, melt: the projectile's heat capacity and melting point; L: its length.
+    const cpP = cfg.cp || 470, Tmelt = cfg.melt || 1700, Lp = cfg.L || 3 * cfg.d;
+    const ST = 0.001, CPAIR = 1005, EPS = 0.6, SB = 5.670e-8;
     // Launch state
     let x = 0, y = cfg.muzzle || 1.5, z = 0, vx, vy, vz;
     if (launch === "orbit") {
@@ -203,8 +208,12 @@ window.BAL = window.BAL || {};
     const depBins = new Float64Array(800); // 0.5 km bins to 400 km
     let burst = null, result = null, sup = sp0 > 343 ? 0 : -1, transT = 0;
     const KE0 = B.ke(m0, Math.min(sp0, C * 0.999999999999));
+    atmosphere(P, alt, dT);
+    // A gun round leaves the barrel a little warm from friction and the hot propellant gas.
+    // Up in near-vacuum the thin gas is hot but carries no heat: a body there sits near 250 K in sunlight.
+    let Tb = (ATM.rho * airK > 1e-6 ? ATM.T : 250) + (launch === "gun" && sp0 > 300 ? 40 : 0), maxTb = Tb;
 
-    if (rec) tr.push(0, x, y, z, sp0, alt, 0, m, 0);
+    if (rec) tr.push(0, x, y, z, sp0, alt, 0, m, 0, Tb);
     while (!result) {
       if (rel) { dRho = 0; }
       deriv(x, y, z, ux, uy, uz, k1);
@@ -263,8 +272,22 @@ window.BAL = window.BAL || {};
       const gl = a_d / 9.80665; if (gl > maxG) maxG = gl;
       const Tst = ATM.T * (1 + 0.2 * mach * mach); if (rho > 1e-9 && Tst > maxT_) maxT_ = Tst;
       if (sup === 0 && mach < 1 && rho > 0) { sup = 1; transT = t; }
+      // ---- body temperature ----
+      {
+        atmosphere(P, alt, dT);
+        const Ta = ATM.T, rhoA = ATM.rho * airK, Tsky = rhoA > 1e-9 ? Ta : 250;
+        const Tr = Math.min(20000, Ta * (1 + 0.178 * mach * mach)); // recovery temperature, r = 0.89
+        const Aw = PI * spread * spread / 4 + 0.8 * PI * spread * Lp;
+        const hA = rel ? 0 : ST * rhoA * speed * CPAIR * Aw, rA = EPS * SB * Aw;
+        const mc = Math.max(m, 1e-12) * cpP;
+        const f = (hA * (Tr - Tb) - rA * (Tb ** 4 - Tsky ** 4)) / mc, k = (hA + 4 * rA * Tb ** 3) / mc;
+        if (k > 0) Tb += f / k * (1 - Math.exp(-k * dt));
+        // Melting is where Phase 3 picks up: for now the surface melts away and carries the excess off.
+        if (Tb > Tmelt) Tb = Tmelt;
+        if (Tb > maxTb) maxTb = Tb;
+      }
       const zd = spin ? spin * Math.pow(t, 1.83) : 0;
-      if (rec && (steps % (cfg.recEvery || 1) === 0)) tr.push(t, x, y, z + zd, speed, alt, mach, m, s);
+      if (rec && (steps % (cfg.recEvery || 1) === 0)) tr.push(t, x, y, z + zd, speed, alt, mach, m, s, Tb);
 
       // ---- termination ----
       if (probe) {
@@ -281,7 +304,7 @@ window.BAL = window.BAL || {};
         const ix = px + (x - px) * f, iy = py + (y - py) * f, iz = pz + (z - pz) * f + zd;
         const is = ps + (s - ps) * f, ia = palt + (alt - palt) * f, it = t - dt * (1 - f);
         const phi = is / R0, vh = k4[0] * Math.cos(phi) - k4[1] * Math.sin(phi), vv = k4[0] * Math.sin(phi) + k4[1] * Math.cos(phi);
-        return { type, t: it, x: ix, y: iy, z: iz, s: is, alt: ia, v: speed, vh, vv, vz: k4[2], angle: Math.atan2(-vv, Math.abs(vh)), m, d: spread, ke: B.ke(m, speed), gam };
+        return { type, t: it, x: ix, y: iy, z: iz, s: is, alt: ia, v: speed, vh, vv, vz: k4[2], angle: Math.atan2(-vv, Math.abs(vh)), m, d: spread, ke: B.ke(m, speed), gam, T: Tb };
       };
       if (launch === "gun" && T.kind === "side" && ps < T.D && s >= T.D) {
         const f = frac(ps, s, T.D), ia = palt + (alt - palt) * f, iz = pz + (z - pz) * f + zd;
@@ -317,7 +340,7 @@ window.BAL = window.BAL || {};
     result.burstAlt = burst ? burst.alt : (bi + 0.5) * 500;
     result.Edep = Edep;
     result.airFrac = result.type === "air" ? 1 : Math.min(1, Edep / Math.max(Edep + result.ke, 1e-30));
-    return { track: tr, hit: result, steps, apexAlt, apexS, maxQ, maxG, maxTstag: maxT_, transT, KE0, hitKE, depBins, ablated: Eab, R0 };
+    return { track: tr, hit: result, steps, apexAlt, apexS, maxQ, maxG, maxTstag: maxT_, maxTbody: maxTb, transT, KE0, hitKE, depBins, ablated: Eab, R0 };
   };
 
   // ---------------------------------------------------------------------------

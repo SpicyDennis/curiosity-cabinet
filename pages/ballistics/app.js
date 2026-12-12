@@ -45,6 +45,13 @@
     return r;
   }
 
+  // A round as listed in the menu: name, muzzle (or launch) speed and mass.
+  function roundOpt(r) {
+    const mass = r.pel ? `${r.pel} × ${B.fmtMass(r.m)}` : B.fmtMass(r.m);
+    const how = r.launch === "orbit" ? `from ${B.fmtLen(r.alt)} up` : r.v > 0 ? B.fmtSpeed(r.v) : "";
+    return [r.id, [r.n, how, mass].filter(Boolean).join(" · ")];
+  }
+
   // ------------------------------------------------------------------ UI builders
   const panel = $("bx-panel");
   function section(title, open = true) {
@@ -111,8 +118,8 @@
   // Weapon
   const sw = section("Weapon and round");
   const catOf = (wid) => (B.WEAPONS.find((w) => w.id === wid) || {}).cat;
-  const wSel = select(sw, "Weapon", B.CATS.map(([c, name]) => ({ group: name, items: B.WEAPONS.filter((w) => w.cat === c).map((w) => [w.id, w.name]) })), () => S.w, (v) => { S.w = v; S.r = weapon().rounds[0].id; S.v = 0; S.mass = 0; S.dia = 0; S.alt = 0; S.dv = 0; S.ang = 0; rSel.fill(weapon().rounds.map((r) => [r.id, r.n])); onRound(); });
-  const rSel = select(sw, "Round", weapon().rounds.map((r) => [r.id, r.n]), () => S.r, (v) => { S.r = v; S.v = 0; S.mass = 0; S.dia = 0; S.alt = 0; S.dv = 0; S.ang = 0; onRound(); });
+  const wSel = select(sw, "Weapon", B.CATS.map(([c, name]) => ({ group: name, items: B.WEAPONS.filter((w) => w.cat === c).map((w) => [w.id, w.name]) })), () => S.w, (v) => { S.w = v; S.r = weapon().rounds[0].id; S.v = 0; S.mass = 0; S.dia = 0; S.alt = 0; S.dv = 0; S.ang = 0; rSel.fill(weapon().rounds.map(roundOpt)); onRound(); });
+  const rSel = select(sw, "Round", weapon().rounds.map(roundOpt), () => S.r, (v) => { S.r = v; S.v = 0; S.mass = 0; S.dia = 0; S.alt = 0; S.dv = 0; S.ang = 0; onRound(); });
   const card = el("div", "bx-card"); sw.appendChild(card);
 
   // Shot
@@ -285,7 +292,9 @@
     const r = shot(), t = target(), P = planet();
     const l = launchOf(r);
     const tg = { D: S.D, kind: t.kind, h: t.h || 0, w: t.w || 1, len: t.len || 1, dz: S.dz, aimH: t.kind === "side" ? (t.h / 2 + S.lateral) : 0 };
+    const pm = (B.projKind && B.PROJ[B.projKind(r)]) || {};
     return {
+      cp: pm.cp, melt: pm.melt, L: r.L || (r.cls === "sphere" ? r.d : 3 * r.d),
       planet: P, m: r.m, d: r.d, i: r.iff, drag: r.drag, v0: r.v, rp: r.rp, str: r.str, CH: r.cls === "rock" ? 0.1 : 0.02,
       elev: S.el * D2R, yaw: 0, muzzle: S.muzzle, h0: S.h0, dT: S.dT, airScale: S.air, wind: S.wind, windDir: S.windDir,
       coriolis: !!S.cor, lat: S.lat, azim: S.azim, spinDrift: !!S.spin && r.d < 0.016 && (r.cls === "soft" || r.cls === "ball" || r.cls === "ap") && weapon().twist > 0,
@@ -295,6 +304,7 @@
   }
 
   function fire() {
+    probeT = null;
     const t0 = performance.now();
     const r = shot(), t = target(), P = planet();
     const cfg = buildCfg();
@@ -380,6 +390,7 @@
 
   // ------------------------------------------------------------------ HUD
   function flightRate() { if (!fl) return 1; const T = fl.hit.t; return realTime ? 1 : Math.max(T / 5, 1e-7); }
+  const fmtC = (K) => (K >= 10000 ? B.sig(K - 273.15, 3) : Math.round(K - 273.15)) + " °C";
   function kv(list) { return "<dl>" + list.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("") + "</dl>"; }
   function hudFlight() {
     if (!fl) return "";
@@ -393,6 +404,7 @@
       ["Downrange", B.fmtLen(p.s)],
       Math.abs(p.z) > 0.001 ? ["Drift", B.fmtLen(Math.abs(p.z)) + (p.z > 0 ? " right" : " left")] : null,
       ["Energy", B.fmtE(B.ke(p.m, p.v))],
+      ["Temperature", fmtC(p.T)],
       g > 1.001 ? ["Lorentz γ", B.sig(g, 5) + ` · onboard clock ${B.fmtTime(fT / g)}`] : null,
       p.m < r.m * 0.999 ? ["Mass left", Math.round(p.m / r.m * 1000) / 10 + "%"] : null,
       cfgUsed && cfgUsed.launch === "gun" ? ["Elevation", (cfgUsed.elev / D2R).toFixed(3) + "°" + (Math.abs(cfgUsed.yaw) > 1e-6 ? ` · aim ${Math.abs(cfgUsed.yaw / D2R * 60).toFixed(1)}′ ${cfgUsed.yaw > 0 ? "R" : "L"}` : "")] : null,
@@ -403,7 +415,8 @@
       ["Impact energy", `${B.fmtE(h.ke)} (${B.fmtTNT(h.ke)})`],
       ["Descent angle", B.sig(h.angle / D2R, 3) + "°"],
       fl.maxG > 1 ? ["Peak drag", B.sig(fl.maxG, 3) + " g"] : null,
-      fl.maxTstag > 400 ? ["Nose temp", B.sig(fl.maxTstag - 273, 3) + " °C (stagnation)"] : null,
+      fl.maxTstag > 400 ? ["Air at the nose", fmtC(fl.maxTstag) + " (peak)"] : null,
+      ["Round got to", fmtC(fl.maxTbody) + " (whole body)"],
       fl.hit.airFrac > 0.005 ? ["Lost to air", Math.round(fl.hit.airFrac * 100) + "% of energy"] : null,
       fl.transT > 0 ? ["Went subsonic", "at " + B.fmtTime(fl.transT)] : null,
     ];
@@ -484,6 +497,53 @@
 
   // ------------------------------------------------------------------ interaction on the stage
   let drag = null;
+  // ---- probe: grab any point on the flight path and slide it along to read the round there ----
+  let probeT = null, probing = false;
+  const PROBE_PX = 14;
+  function nearestOnTrack(mx, my) {
+    const tr = fl.track, k = camF.k;
+    const X = (x) => CW / 2 + (x - camF.x) * k, Y = (y) => CH / 2 - (y - camF.y) * k;
+    const n = tr.n, stride = Math.max(1, Math.ceil(n / 20000));
+    let best = Infinity, bestT = 0, ax = X(tr.x[0]), ay = Y(tr.y[0]), at = tr.t[0];
+    for (let q = Math.min(stride, n - 1); n > 1; q = Math.min(q + stride, n - 1)) {
+      const bx = X(tr.x[q]), by = Y(tr.y[q]), bt = tr.t[q], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+      const u = L2 > 0 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
+      const ex = ax + u * dx - mx, ey = ay + u * dy - my, d2 = ex * ex + ey * ey;
+      if (d2 < best) { best = d2; bestT = at + u * (bt - at); }
+      ax = bx; ay = by; at = bt;
+      if (q === n - 1) break;
+    }
+    return { t: bestT, d: Math.sqrt(best) };
+  }
+  const localXY = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const probeBox = el("div", "bx-probe");
+  tip.after(probeBox);
+  function drawProbe() {
+    if (probeT == null || !fl || tab !== "flight") { probeBox.style.display = "none"; return; }
+    const p = B.posAt(fl.track, probeT), r0 = shot();
+    const sx = CW / 2 + (p.x - camF.x) * camF.k, sy = CH / 2 - (p.y - camF.y) * camF.k;
+    ctx.save();
+    ctx.strokeStyle = "#7fe0ff"; ctx.lineWidth = 2; ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx, CH); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#05070b"; ctx.beginPath(); ctx.arc(sx, sy, 7, 0, 2 * PI); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#7fe0ff"; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 2 * PI); ctx.fill();
+    ctx.restore();
+    const atm = B.atmosphere(planet(), p.alt, S.dT), m0 = r0.m;
+    const rows = [
+      ["Time", B.fmtTime(p.t)],
+      ["Speed", B.fmtSpeed(p.v) + (atm.rho > 1e-9 ? ` · Mach ${B.sig(p.mach, 3)}` : "")],
+      ["Mass", B.fmtMass(p.m) + (p.m < m0 * 0.999 ? ` (${B.sig(p.m / m0 * 100, 3)}% left)` : "")],
+      ["Temperature", fmtC(p.T)],
+      ["Height", B.fmtLen(p.alt)],
+      ["Downrange", B.fmtLen(p.s)],
+      ["Energy", B.fmtE(B.ke(p.m, p.v))],
+    ];
+    probeBox.innerHTML = rows.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("");
+    probeBox.style.display = "grid";
+    const bw = probeBox.offsetWidth, bh = probeBox.offsetHeight;
+    probeBox.style.left = Math.max(6, Math.min(CW - bw - 6, sx + 16)) + "px";
+    probeBox.style.top = Math.max(6, Math.min(CH - bh - 6, sy - bh - 14)) + "px";
+  }
   // Impact view camera: zoom about the cursor, drag to pan
   function impCam() { if (!view.cam) view.cam = { x: imp.W / 2, y: imp.H / 2, z: 1 }; return view.cam; }
   function wholeStructure() {
@@ -517,12 +577,22 @@
     camF.k *= f; camF.x = wx - mx / camF.k; camF.y = wy + my / camF.k; camUser = true; dirty = true;
   }, { passive: false });
   cv.addEventListener("pointerdown", (e) => {
-    if (tab === "flight" && camF) { drag = { x: e.clientX, y: e.clientY, cx: camF.x, cy: camF.y }; cv.setPointerCapture(e.pointerId); }
+    if (tab === "flight" && camF) {
+      cv.setPointerCapture(e.pointerId);
+      const [mx, my] = localXY(e), hit = fl ? nearestOnTrack(mx, my) : null;
+      if (hit && hit.d < PROBE_PX) { probing = true; probeT = hit.t; cv.style.cursor = "grabbing"; dirty = true; return; }
+      drag = { x: e.clientX, y: e.clientY, cx: camF.x, cy: camF.y };
+    }
     else if (tab === "impact" && impReady && lastGeo) { const c = impCam(); drag = { imp: 1, x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, sc: lastGeo.sc }; cv.setPointerCapture(e.pointerId); }
   });
   cv.addEventListener("pointermove", (e) => {
     if (drag && drag.imp) { view.cam.x = drag.cx - (e.clientX - drag.x) / drag.sc; view.cam.y = drag.cy - (e.clientY - drag.y) / drag.sc; tip.style.display = "none"; dirty = true; return; }
-    if (drag) { camF.x = drag.cx - (e.clientX - drag.x) / camF.k; camF.y = drag.cy + (e.clientY - drag.y) / camF.k; camUser = true; dirty = true; return; }
+    if (probing && fl) { const [mx, my] = localXY(e); probeT = nearestOnTrack(mx, my).t; dirty = true; return; }
+    if (drag) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+      camF.x = drag.cx - (e.clientX - drag.x) / camF.k; camF.y = drag.cy + (e.clientY - drag.y) / camF.k; camUser = true; dirty = true; return;
+    }
+    if (tab === "flight" && fl && camF) { const [mx, my] = localXY(e); cv.style.cursor = nearestOnTrack(mx, my).d < PROBE_PX ? "grab" : ""; }
     if (tab === "impact" && impReady && lastGeo) {
       const r = cv.getBoundingClientRect();
       const gx = Math.floor((e.clientX - r.left - lastGeo.ox) / lastGeo.sc), gy = Math.floor((e.clientY - r.top - lastGeo.oy) / lastGeo.sc);
@@ -538,7 +608,12 @@
       } else tip.style.display = "none";
     }
   });
-  cv.addEventListener("pointerup", () => (drag = null));
+  cv.addEventListener("pointerup", () => {
+    // a click off the path (no drag) puts the probe away
+    if (drag && !drag.imp && !drag.moved && probeT != null) { probeT = null; dirty = true; }
+    if (probing) { probing = false; cv.style.cursor = "grab"; }
+    drag = null;
+  });
   cv.addEventListener("pointerleave", () => { tip.style.display = "none"; });
   $("bx-fit").addEventListener("click", () => { if (tab === "impact") { view.cam = null; dirty = true; return; } if (fl) { camF = B.fitCamera(fl, CW, CH, flOpts()); camUser = false; followShot = false; $("bx-followbtn").classList.remove("on"); dirty = true; } });
   let followShot = false;
@@ -576,7 +651,7 @@
     if (fl) {
       if (tab === "flight") {
         if (playing && fT < fl.hit.t) { fT = Math.min(fl.hit.t, fT + dt * flightRate() * speed); dirty = true; }
-        if (fT >= fl.hit.t && S.follow && !followedImpact && playing) { followedImpact = true; setTimeout(() => { if (tab === "flight" && impReady) setTab("impact"); else if (tab === "flight" && fx) setTab("aftermath"); }, 450); }
+        if (fT >= fl.hit.t && S.follow && !followedImpact && playing) { followedImpact = true; setTimeout(() => { if (probeT != null || probing) return; if (tab === "flight" && impReady) setTab("impact"); else if (tab === "flight" && fx) setTab("aftermath"); }, 450); }
       } else if (tab === "impact" && impReady) {
         if (playing && !imp.s.done) {
           const want = realTime ? dt : null;
@@ -602,10 +677,12 @@
   function draw() {
     if (!fl) { ctx.fillStyle = "#05070b"; ctx.fillRect(0, 0, CW, CH); return; }
     note.style.display = "none";
+    if (tab !== "flight") probeBox.style.display = "none";
     if (tab === "flight") {
       const o = flOpts();
       if (followShot) { const p = B.posAt(fl.track, fT); camF.x = p.x; camF.y = p.y; }
       const pos = B.drawFlight(ctx, CW, CH, fl, camF, fT, o);
+      drawProbe();
       if (S.chart) { const r = chart.getBoundingClientRect(); B.drawChart(chartCtx, r.width, r.height, fl, fT, ACCENT, o.launch !== "gun" || fl.hit.t > 600); }
       if (S.cam && pos) {
         const r = cam.getBoundingClientRect(), atm = B.atmosphere(planet(), pos.alt, S.dT);

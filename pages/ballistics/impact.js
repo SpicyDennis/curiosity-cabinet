@@ -63,6 +63,7 @@ window.BAL = window.BAL || {};
     }
   }
   B.PROJ = PROJ;
+  B.projKind = projKind;
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   // Incandescent colour of hot metal (K) mixed over a base colour
   B.hotColor = function (T, base) {

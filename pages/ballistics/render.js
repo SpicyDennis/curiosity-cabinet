@@ -422,7 +422,7 @@ window.BAL = window.BAL || {};
     const i = idxAt(tr, t), j = Math.min(i + 1, tr.n - 1);
     const f = j === i ? 0 : clamp((t - tr.t[i]) / (tr.t[j] - tr.t[i]), 0, 1);
     const L = (a) => a[i] + (a[j] - a[i]) * f;
-    return { x: L(tr.x), y: L(tr.y), z: L(tr.z), v: L(tr.v), alt: L(tr.alt), mach: L(tr.mach), m: L(tr.m), s: L(tr.s), i };
+    return { x: L(tr.x), y: L(tr.y), z: L(tr.z), v: L(tr.v), alt: L(tr.alt), mach: L(tr.mach), m: L(tr.m), s: L(tr.s), T: L(tr.T), i, t: Math.min(t, tr.t[tr.n - 1]) };
   }
   function apexIdx(tr) { let b = 0; for (let q = 1; q < tr.n; q++) if (tr.alt[q] > tr.alt[b]) b = q; return b; }
   B.posAt = posAt;
