@@ -124,8 +124,11 @@ window.BAL = window.BAL || {};
     // Body temperature (K), lumped: the boundary layer brings heat in at the recovery temperature,
     // the surface radiates it away. Stanton number ~0.001 averaged over a slender body.
     // cp, melt: the projectile's heat capacity and melting point; L: its length.
-    const cpP = cfg.cp || 470, Tmelt = cfg.melt || 1700, Lp = cfg.L || 3 * cfg.d;
+    const cpP = cfg.cp || 470, Tmelt = cfg.melt || 1700, Lf = cfg.Lf || 2.5e5, Lp = cfg.L || 3 * cfg.d;
     const ST = 0.001, CPAIR = 1005, EPS = 0.6, SB = 5.670e-8;
+    // heatProof: the round takes no heat from the air at all (no warming, ablation, melting or softening).
+    const heatProof = !!cfg.heatProof;
+    let meltLoss = 0, meltStart = null;
     // Launch state
     let x = 0, y = cfg.muzzle || 1.5, z = 0, vx, vy, vz;
     if (launch === "orbit") {
@@ -221,14 +224,16 @@ window.BAL = window.BAL || {};
       const speed = dSpeed, a_d = dDrag, rho = dRho, mach = dMach, gam = dGam;
       // Ablation: heat flux = C_H * rho * v * A * (gamma-1) c^2 ; mass loss = flux / Q*
       let dmdt = 0;
-      if (ablate && rho > 0 && speed > 2500 && !rel) {
+      if (ablate && !heatProof && rho > 0 && speed > 2500 && !rel) {
         const g1 = (speed * speed / C2) < 1e-6 ? 0.5 * speed * speed / C2 : gam - 1;
         dmdt = CH * rho * speed * A * g1 * C2 / Qstar;
       }
       // Pancake spreading when ram pressure beats material strength (Chyba / Collins)
       let spreadA = 0;
       const ram = rho * speed * speed * gam;
-      if (ram > strength && rho > 0 && !rel) spreadA = 2 * rho * speed * speed / (rhoP * Math.max(spread, 1e-6));
+      // Hot metal is soft: strength fades from 60% of the melting point (K) to almost nothing at it.
+      const soft = heatProof ? 1 : Math.max(0.02, Math.min(1, (Tmelt - Tb) / (0.4 * Tmelt)));
+      if (ram > strength * soft && rho > 0 && !rel) spreadA = 2 * rho * speed * speed / (rhoP * Math.max(spread, 1e-6));
       // Step size
       let dt = cfg.dtMax || 4;
       if (a_d > 0) dt = Math.min(dt, 0.02 * speed / a_d);
@@ -278,12 +283,22 @@ window.BAL = window.BAL || {};
         const Ta = ATM.T, rhoA = ATM.rho * airK, Tsky = rhoA > 1e-9 ? Ta : 250;
         const Tr = Math.min(20000, Ta * (1 + 0.178 * mach * mach)); // recovery temperature, r = 0.89
         const Aw = PI * spread * spread / 4 + 0.8 * PI * spread * Lp;
-        const hA = rel ? 0 : ST * rhoA * speed * CPAIR * Aw, rA = EPS * SB * Aw;
+        const hA = rel || heatProof ? 0 : ST * rhoA * speed * CPAIR * Aw, rA = heatProof ? 0 : EPS * SB * Aw;
         const mc = Math.max(m, 1e-12) * cpP;
         const f = (hA * (Tr - Tb) - rA * (Tb ** 4 - Tsky ** 4)) / mc, k = (hA + 4 * rA * Tb ** 3) / mc;
         if (k > 0) Tb += f / k * (1 - Math.exp(-k * dt));
-        // Melting is where Phase 3 picks up: for now the surface melts away and carries the excess off.
-        if (Tb > Tmelt) Tb = Tmelt;
+        // Past its melting point the extra heat melts the round instead of warming it, and the airflow
+        // strips the liquid off as fast as it forms.
+        if (Tb > Tmelt) {
+          const q = (Tb - Tmelt) * mc, dm = Math.min(m, q / Lf);
+          Tb = Tmelt;
+          if (dm > 0) {
+            if (!meltStart) meltStart = { t, s, alt, x, y, v: speed };
+            m -= dm; meltLoss += dm;
+            if (spreadA === 0 && spreadV <= 1e-6) spread = d0 * Math.cbrt(Math.max(m, 0) / m0);
+            A = PI * spread * spread / 4;
+          }
+        }
         if (Tb > maxTb) maxTb = Tb;
       }
       const zd = spin ? spin * Math.pow(t, 1.83) : 0;
@@ -296,6 +311,8 @@ window.BAL = window.BAL || {};
           return { h: palt + (alt - palt) * f, z: pz + (z - pz) * f + zd, t };
         }
         if (alt <= gndAt(s) && alt < palt) return { h: -(T.D - s) - 1, z, t, short: true };
+        // melted or burned away before it got there: as good as falling short
+        if (m < m0 * 1e-4 || (burst && spread > 7 * d0)) return { h: -(T.D - s) - 1, z, t, short: true, gone: true };
         if (t > maxT || steps > maxSteps || rr > 30 * R) return { h: 1e9, z, t };
         continue;
       }
@@ -304,7 +321,7 @@ window.BAL = window.BAL || {};
         const ix = px + (x - px) * f, iy = py + (y - py) * f, iz = pz + (z - pz) * f + zd;
         const is = ps + (s - ps) * f, ia = palt + (alt - palt) * f, it = t - dt * (1 - f);
         const phi = is / R0, vh = k4[0] * Math.cos(phi) - k4[1] * Math.sin(phi), vv = k4[0] * Math.sin(phi) + k4[1] * Math.cos(phi);
-        return { type, t: it, x: ix, y: iy, z: iz, s: is, alt: ia, v: speed, vh, vv, vz: k4[2], angle: Math.atan2(-vv, Math.abs(vh)), m, d: spread, ke: B.ke(m, speed), gam, T: Tb };
+        return { type, t: it, x: ix, y: iy, z: iz, s: is, alt: ia, v: speed, vh, vv, vz: k4[2], angle: Math.atan2(-vv, Math.abs(vh)), m, d: spread, ke: B.ke(m, speed), gam, T: Tb, melted: meltLoss > 0.5 * (m0 - m) && m < m0 * 1e-4 };
       };
       if (launch === "gun" && T.kind === "side" && ps < T.D && s >= T.D) {
         const f = frac(ps, s, T.D), ia = palt + (alt - palt) * f, iz = pz + (z - pz) * f + zd;
@@ -340,7 +357,7 @@ window.BAL = window.BAL || {};
     result.burstAlt = burst ? burst.alt : (bi + 0.5) * 500;
     result.Edep = Edep;
     result.airFrac = result.type === "air" ? 1 : Math.min(1, Edep / Math.max(Edep + result.ke, 1e-30));
-    return { track: tr, hit: result, steps, apexAlt, apexS, maxQ, maxG, maxTstag: maxT_, maxTbody: maxTb, transT, KE0, hitKE, depBins, ablated: Eab, R0 };
+    return { track: tr, hit: result, steps, apexAlt, apexS, maxQ, maxG, maxTstag: maxT_, maxTbody: maxTb, meltLoss, meltStart, Tmelt, transT, KE0, hitKE, depBins, ablated: Eab, R0 };
   };
 
   // ---------------------------------------------------------------------------

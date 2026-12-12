@@ -12,7 +12,7 @@
     w: "m256", r: "m829a3", t: "mbtside", D: 1500, el: 0, aim: "direct", autoAim: 1, muzzle: 2.0, azim: 90,
     v: 0, mass: 0, dia: 0, alt: 0, dv: 0, ang: 0,
     dz: 0, slope: 0, thick: 1, plateMat: "rha", plateT: 25, era: 0, lateral: 0,
-    planet: "earth", h0: 0, dT: 0, wind: 0, windDir: 90, cor: 1, lat: 45, spin: 1, air: 1, ablate: 1,
+    planet: "earth", h0: 0, dT: 0, wind: 0, windDir: 90, cor: 1, lat: 45, spin: 1, air: 1, ablate: 1, heatProof: 0,
     zoom: 1, seed: 7, follow: 1, cam: 1, chart: 1,
   };
   const S = Object.assign({}, DEF);
@@ -168,6 +168,7 @@
   const azS = slider(se, "Firing bearing", { min: 0, max: 359, fmt: (v) => Math.round(v) + "° " + (["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(v / 45) % 8]), round: Math.round }, () => S.azim, (v) => { S.azim = v; changed(); });
   const spinT = toggle(se, "Spin drift (rifled small arms)", () => S.spin, (v) => { S.spin = v; changed(); });
   const ablT = toggle(se, "Ablation and break-up at hypersonic speed", () => S.ablate, (v) => { S.ablate = v; changed(); });
+  const hpT = toggle(se, "Heat-proof round: no heating or melting in flight (drag still slows it)", () => S.heatProof, (v) => { S.heatProof = v; changed(); });
 
   // Display
   const sd = section("View", false);
@@ -177,7 +178,7 @@
   const chartT = toggle(sd, "Speed and height chart", () => S.chart, (v) => { S.chart = v; writeHash(); layout(); });
   const seedS = slider(sd, "Random seed", { min: 1, max: 999, fmt: (v) => String(Math.round(v)), round: Math.round }, () => S.seed, (v) => { S.seed = v; changed(); });
 
-  const all = [wSel, rSel, vS, mS, dS, aimT, aimSeg, elS, muzS, altS, dvS, angS, tSel, distS, dzS, latS, slopeS, thickS, plateSel, plateS, eraT, pSel, h0S, dTS, airS, windS, wdS, corT, latiS, azS, spinT, ablT, zoomS, followT, camT, chartT, seedS];
+  const all = [wSel, rSel, vS, mS, dS, aimT, aimSeg, elS, muzS, altS, dvS, angS, tSel, distS, dzS, latS, slopeS, thickS, plateSel, plateS, eraT, pSel, h0S, dTS, airS, windS, wdS, corT, latiS, azS, spinT, ablT, hpT, zoomS, followT, camT, chartT, seedS];
   function syncAll() { for (const c of all) c.sync && c.sync(); onVisibility(); cardFill(); }
   function onRound() { syncAll(); changed(); }
   function onTarget() { onVisibility(); }
@@ -294,7 +295,7 @@
     const tg = { D: S.D, kind: t.kind, h: t.h || 0, w: t.w || 1, len: t.len || 1, dz: S.dz, aimH: t.kind === "side" ? (t.h / 2 + S.lateral) : 0 };
     const pm = (B.projKind && B.PROJ[B.projKind(r)]) || {};
     return {
-      cp: pm.cp, melt: pm.melt, L: r.L || (r.cls === "sphere" ? r.d : 3 * r.d),
+      cp: pm.cp, melt: pm.melt, Lf: pm.Lf, heatProof: !!S.heatProof, L: r.L || (r.cls === "sphere" ? r.d : 3 * r.d),
       planet: P, m: r.m, d: r.d, i: r.iff, drag: r.drag, v0: r.v, rp: r.rp, str: r.str, CH: r.cls === "rock" ? 0.1 : 0.02,
       elev: S.el * D2R, yaw: 0, muzzle: S.muzzle, h0: S.h0, dT: S.dT, airScale: S.air, wind: S.wind, windDir: S.windDir,
       coriolis: !!S.cor, lat: S.lat, azim: S.azim, spinDrift: !!S.spin && r.d < 0.016 && (r.cls === "soft" || r.cls === "ball" || r.cls === "ap") && weapon().twist > 0,
@@ -354,7 +355,7 @@
       const lat = (h.type === "face" ? (h.alt - (S.dz || 0) - t.h / 2) : 0);
       scen = {
         round: r, target: tgt, planet: P, v: h.type === "air" ? 0 : h.v, m: h.m, d: h.d, angle: Math.max(-1.5, Math.min(1.55, angle)), hitType: hitType === "air" ? "air" : hitType === "prox" ? "prox" : "hit",
-        lateral: lat, seed: S.seed, fx, opts: { era: S.era, thick: S.thick, slope: S.slope, plateMat: S.plateMat, plateT: S.plateT / 1000, zoom: S.zoom },
+        lateral: lat, seed: S.seed, fx, Tk: h.T, opts: { era: S.era, thick: S.thick, slope: S.slope, plateMat: S.plateMat, plateT: S.plateT / 1000, zoom: S.zoom },
         pellets: r.pel ? { n: r.pel, R: Math.max(0.004, (r.spr || 0.01) * Math.max(h.s, 1) + 0.01) } : null,
       };
       if (h.type === "air") scen.v = 1;
@@ -380,7 +381,7 @@
     const parts = [];
     if (msg) parts.push(`<div class="bx-warn">${msg}</div>`);
     if (h) {
-      const kind = { face: "Hit", roof: "Hit from above", area: "Impact", ground: "Missed", air: "Disintegrated in the air", prox: "Air burst (proximity fuze)", escape: "Escaped into space", timeout: "Still in orbit" }[h.type];
+      const kind = { face: "Hit", roof: "Hit from above", area: "Impact", ground: "Missed", air: h.melted ? "Melted away in flight" : "Disintegrated in the air", prox: "Air burst (proximity fuze)", escape: "Escaped into space", timeout: "Still in orbit" }[h.type];
       parts.push(`<b>${kind}</b> after ${B.fmtTime(h.t)}`);
     }
     if (dirtyCfg && fl) parts.push(`<span class="dim">Settings changed: press Fire</span>`);
@@ -390,6 +391,8 @@
 
   // ------------------------------------------------------------------ HUD
   function flightRate() { if (!fl) return 1; const T = fl.hit.t; return realTime ? 1 : Math.max(T / 5, 1e-7); }
+  // Sitting at its melting point while the air still heats it: the round is melting there.
+  const meltingAt = (p) => fl && fl.meltStart && p.t >= fl.meltStart.t && Math.abs(p.T - fl.Tmelt) < 0.5;
   const fmtC = (K) => (K >= 10000 ? B.sig(K - 273.15, 3) : Math.round(K - 273.15)) + " °C";
   function kv(list) { return "<dl>" + list.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("") + "</dl>"; }
   function hudFlight() {
@@ -404,7 +407,7 @@
       ["Downrange", B.fmtLen(p.s)],
       Math.abs(p.z) > 0.001 ? ["Drift", B.fmtLen(Math.abs(p.z)) + (p.z > 0 ? " right" : " left")] : null,
       ["Energy", B.fmtE(B.ke(p.m, p.v))],
-      ["Temperature", fmtC(p.T)],
+      ["Temperature", fmtC(p.T) + (meltingAt(p) ? " · melting" : "")],
       g > 1.001 ? ["Lorentz γ", B.sig(g, 5) + ` · onboard clock ${B.fmtTime(fT / g)}`] : null,
       p.m < r.m * 0.999 ? ["Mass left", Math.round(p.m / r.m * 1000) / 10 + "%"] : null,
       cfgUsed && cfgUsed.launch === "gun" ? ["Elevation", (cfgUsed.elev / D2R).toFixed(3) + "°" + (Math.abs(cfgUsed.yaw) > 1e-6 ? ` · aim ${Math.abs(cfgUsed.yaw / D2R * 60).toFixed(1)}′ ${cfgUsed.yaw > 0 ? "R" : "L"}` : "")] : null,
@@ -416,7 +419,8 @@
       ["Descent angle", B.sig(h.angle / D2R, 3) + "°"],
       fl.maxG > 1 ? ["Peak drag", B.sig(fl.maxG, 3) + " g"] : null,
       fl.maxTstag > 400 ? ["Air at the nose", fmtC(fl.maxTstag) + " (peak)"] : null,
-      ["Round got to", fmtC(fl.maxTbody) + " (whole body)"],
+      ["Round got to", fmtC(fl.maxTbody) + (S.heatProof ? " (heat-proof)" : fl.meltLoss > 0 ? " (its melting point)" : ` (melts at ${fmtC(fl.Tmelt)})`)],
+      fl.meltLoss > 0 ? ["Melted off", `${B.fmtMass(fl.meltLoss)} (${B.sig(fl.meltLoss / shot().m * 100, 3)}%), from ${B.fmtTime(fl.meltStart.t)} on`] : null,
       fl.hit.airFrac > 0.005 ? ["Lost to air", Math.round(fl.hit.airFrac * 100) + "% of energy"] : null,
       fl.transT > 0 ? ["Went subsonic", "at " + B.fmtTime(fl.transT)] : null,
     ];
@@ -533,7 +537,7 @@
       ["Time", B.fmtTime(p.t)],
       ["Speed", B.fmtSpeed(p.v) + (atm.rho > 1e-9 ? ` · Mach ${B.sig(p.mach, 3)}` : "")],
       ["Mass", B.fmtMass(p.m) + (p.m < m0 * 0.999 ? ` (${B.sig(p.m / m0 * 100, 3)}% left)` : "")],
-      ["Temperature", fmtC(p.T)],
+      ["Temperature", fmtC(p.T) + (meltingAt(p) ? " · melting" : "")],
       ["Height", B.fmtLen(p.alt)],
       ["Downrange", B.fmtLen(p.s)],
       ["Energy", B.fmtE(B.ke(p.m, p.v))],

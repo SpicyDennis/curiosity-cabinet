@@ -29,25 +29,25 @@ window.BAL = window.BAL || {};
   //  Y: flow stress (ductile noses flatten above it)   K: stress that shatters a hard, brittle core
   //  dmax: how far a ductile nose can spread (× calibre)   splat: most of the mass a soft nose can lose as spray
   //  jk: jacket share of the mass   dc: core diameter / bullet diameter   erode: mass lost per calibre of hard target
-  //  cp, melt, boil, Lv: heat capacity (J/kg/K), melting and boiling points (K), heat of vaporisation (J/kg)
+  //  cp, melt, boil, Lv, Lf: heat capacity (J/kg/K), melting and boiling points (K), heats of vaporisation and fusion (J/kg)
   const PROJ = {
-    lead: { name: "lead", col: "#9aa0a8", Y: 0.06e9, dmax: 2.6, splat: 0.7, cp: 130, melt: 600, boil: 2022, Lv: 8.6e5 },
-    jlead: { name: "jacketed lead", col: "#c8874a", Y: 0.4e9, dmax: 2.1, splat: 0.55, jk: 0.12, dc: 0.9, peel: 2.5e9, cp: 135, melt: 600, boil: 2022, Lv: 8.6e5 },
-    rifle: { name: "jacketed lead", col: "#c8874a", Y: 0.7e9, dmax: 2.0, splat: 0.6, jk: 0.2, dc: 0.88, peel: 2.5e9, cp: 140, melt: 600, boil: 2022, Lv: 8.6e5 },
-    rifles: { name: "steel-insert ball", col: "#c8874a", Y: 0.9e9, dmax: 1.6, splat: 0.45, jk: 0.25, dc: 0.85, peel: 2.5e9, cp: 250, melt: 600, boil: 2022, Lv: 2e6 },
-    steel: { name: "hardened steel core", col: "#55595f", K: 6.0e9, jk: 0.4, dc: 0.75, peel: 1.5e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
-    capped: { name: "capped steel AP shell", col: "#5d6258", K: 7.5e9, jk: 0.08, dc: 1, peel: 2e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
-    wc: { name: "tungsten-carbide core", col: "#4a4a55", K: 9e9, jk: 0.35, dc: 0.7, peel: 1.5e9, erode: 0.01, cp: 200, melt: 3100, boil: 6000, Lv: 4.4e6 },
-    du: { name: "depleted-uranium core", col: "#6d7450", jk: 0.25, dc: 0.8, peel: 1.5e9, erode: 0.035, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6 },
-    wrod: { name: "tungsten-alloy rod", col: "#8d9690", rod: 1, head: 1.7, cp: 134, melt: 3700, boil: 5800, Lv: 4.4e6 },
-    durod: { name: "depleted-uranium rod", col: "#7d8460", rod: 1, head: 1.15, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6 },
-    shell: { name: "steel shell body", col: "#7d8460", Y: 1.2e9, K: 5.5e9, dmax: 1.25, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
-    steelsph: { name: "steel ball", col: "#9a9aa2", Y: 1.2e9, dmax: 1.35, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6 },
-    ironsph: { name: "cast-iron ball", col: "#77777f", K: 2.5e9, cp: 460, melt: 1450, boil: 3100, Lv: 6.1e6 },
-    al: { name: "aluminium", col: "#b8c0cc", Y: 0.3e9, dmax: 2, splat: 0.5, cp: 900, melt: 933, boil: 2740, Lv: 1.05e7 },
-    soft: { name: "plastic and fabric", col: "#6a7a8a", Y: 0.08e9, dmax: 1.8, cp: 1300, melt: 500, boil: 900, Lv: 1e6 },
-    rock: { name: "rock and iron", col: "#7a6a5a", K: 0.2e9, cp: 800, melt: 1500, boil: 3200, Lv: 1.2e7 },
-    jet: { name: "copper liner", col: "#d08a50", cp: 385, melt: 1358, boil: 2835, Lv: 4.7e6 },
+    lead: { name: "lead", col: "#9aa0a8", Y: 0.06e9, dmax: 2.6, splat: 0.7, cp: 130, melt: 600, boil: 2022, Lv: 8.6e5, Lf: 23000 },
+    jlead: { name: "jacketed lead", col: "#c8874a", Y: 0.4e9, dmax: 2.1, splat: 0.55, jk: 0.12, dc: 0.9, peel: 2.5e9, cp: 135, melt: 600, boil: 2022, Lv: 8.6e5, Lf: 23000 },
+    rifle: { name: "jacketed lead", col: "#c8874a", Y: 0.7e9, dmax: 2.0, splat: 0.6, jk: 0.2, dc: 0.88, peel: 2.5e9, cp: 140, melt: 600, boil: 2022, Lv: 8.6e5, Lf: 23000 },
+    rifles: { name: "steel-insert ball", col: "#c8874a", Y: 0.9e9, dmax: 1.6, splat: 0.45, jk: 0.25, dc: 0.85, peel: 2.5e9, cp: 250, melt: 600, boil: 2022, Lv: 2e6, Lf: 23000 },
+    steel: { name: "hardened steel core", col: "#55595f", K: 6.0e9, jk: 0.4, dc: 0.75, peel: 1.5e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6, Lf: 270000 },
+    capped: { name: "capped steel AP shell", col: "#5d6258", K: 7.5e9, jk: 0.08, dc: 1, peel: 2e9, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6, Lf: 270000 },
+    wc: { name: "tungsten-carbide core", col: "#4a4a55", K: 9e9, jk: 0.35, dc: 0.7, peel: 1.5e9, erode: 0.01, cp: 200, melt: 3100, boil: 6000, Lv: 4.4e6, Lf: 330000 },
+    du: { name: "depleted-uranium core", col: "#6d7450", jk: 0.25, dc: 0.8, peel: 1.5e9, erode: 0.035, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6, Lf: 38000 },
+    wrod: { name: "tungsten-alloy rod", col: "#8d9690", rod: 1, head: 1.7, cp: 134, melt: 3700, boil: 5800, Lv: 4.4e6, Lf: 260000 },
+    durod: { name: "depleted-uranium rod", col: "#7d8460", rod: 1, head: 1.15, pyro: 1, cp: 116, melt: 1405, boil: 4400, Lv: 1.9e6, Lf: 38000 },
+    shell: { name: "steel shell body", col: "#7d8460", Y: 1.2e9, K: 5.5e9, dmax: 1.25, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6, Lf: 270000 },
+    steelsph: { name: "steel ball", col: "#9a9aa2", Y: 1.2e9, dmax: 1.35, cp: 470, melt: 1700, boil: 3100, Lv: 6.1e6, Lf: 270000 },
+    ironsph: { name: "cast-iron ball", col: "#77777f", K: 2.5e9, cp: 460, melt: 1450, boil: 3100, Lv: 6.1e6, Lf: 270000 },
+    al: { name: "aluminium", col: "#b8c0cc", Y: 0.3e9, dmax: 2, splat: 0.5, cp: 900, melt: 933, boil: 2740, Lv: 1.05e7, Lf: 400000 },
+    soft: { name: "plastic and fabric", col: "#6a7a8a", Y: 0.08e9, dmax: 1.8, cp: 1300, melt: 500, boil: 900, Lv: 1e6, Lf: 200000 },
+    rock: { name: "rock and iron", col: "#7a6a5a", K: 0.2e9, cp: 800, melt: 1500, boil: 3200, Lv: 1.2e7, Lf: 400000 },
+    jet: { name: "copper liner", col: "#d08a50", cp: 385, melt: 1358, boil: 2835, Lv: 4.7e6, Lf: 205000 },
   };
   function projKind(r) {
     const rp = r.rp || 7850, du = rp > 18000 && rp < 19000;

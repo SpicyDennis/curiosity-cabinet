@@ -404,8 +404,17 @@ window.BAL = window.BAL || {};
       ctx.strokeStyle = "#ffcf6b"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), 10, 0, 2 * PI); ctx.stroke();
       if (h.type === "air") { ctx.fillStyle = "rgba(255,200,120,0.5)"; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), 22, 0, 2 * PI); ctx.fill(); }
     }
-    // projectile with glow
-    ctx.fillStyle = o.accent; ctx.shadowColor = o.accent; ctx.shadowBlur = 12;
+    // where the round starts to melt
+    if (fl.meltStart) {
+      const ms = fl.meltStart;
+      ctx.strokeStyle = "#ff9b4a"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(X(ms.x), Y(ms.y), 4.5, 0, 2 * PI); ctx.stroke();
+      ctx.fillStyle = "#ffb27a"; ctx.font = "11px Consolas, monospace";
+      ctx.fillText("starts melting", X(ms.x) + 7, Y(ms.y) + 15);
+    }
+    // projectile with glow, coloured by how hot it is
+    const hot = B.hotColor(pos.T, o.accent);
+    ctx.fillStyle = hot; ctx.shadowColor = hot; ctx.shadowBlur = pos.T > 750 ? 18 : 12;
     ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), 3.5, 0, 2 * PI); ctx.fill(); ctx.shadowBlur = 0;
     // ground scale bar
     scaleBar(ctx, 16, ch - 18, k, "#e8ebf2");
